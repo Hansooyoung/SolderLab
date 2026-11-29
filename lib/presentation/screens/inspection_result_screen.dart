@@ -1,7 +1,9 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 import '../../core/constants/app_constants.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/defect_type_model.dart';
@@ -40,6 +42,36 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
   void initState() {
     super.initState();
     _currentInspection = widget.result.inspection;
+  }
+
+  @override
+  void dispose() {
+    if (!_isSaved) {
+      _cleanupUnsavedStagingFiles();
+    }
+    super.dispose();
+  }
+
+  void _cleanupUnsavedStagingFiles() {
+    void deleteIfStaging(String? filePath, String prefix) {
+      if (filePath == null || filePath.isEmpty) return;
+      try {
+        final dirName = p.basename(p.dirname(filePath));
+        final name = p.basename(filePath);
+        if (dirName == 'qc_staging' && name.startsWith(prefix)) {
+          final f = File(filePath);
+          if (f.existsSync()) f.deleteSync();
+        }
+      } catch (e, st) {
+        developer.log('Pembersihan hasil staging gagal ($filePath): $e',
+            name: 'InspectionResultScreen', stackTrace: st);
+      }
+    }
+
+    deleteIfStaging(widget.result.annotatedImagePath, 'pcb_result_');
+    for (final j in widget.result.inspection?.joints ?? const []) {
+      deleteIfStaging(j.cropImagePath, 'joint_');
+    }
   }
 
   Future<void> _saveToDatabase() async {
@@ -214,10 +246,15 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     if (_currentInspection == null) return;
     try {
       final path = await ExportService.exportInspectionToPdf(_currentInspection!);
+      final shared = await ExportService.shareExportFile(
+        path,
+        mimeType: 'application/pdf',
+        title: 'Bagikan Laporan PDF SolderLab',
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('PDF berhasil dibuat: $path'),
+            content: Text(shared ? 'Membuka pilihan bagikan/simpan PDF...' : 'PDF berhasil dibuat: $path'),
             backgroundColor: AppTheme.slateBlue,
           ),
         );

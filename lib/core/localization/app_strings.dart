@@ -43,24 +43,24 @@ class AppStrings {
       'id': 'AKSES PERANGKAT DIPERLUKAN',
     },
     'permissionDesc': {
-      'en': 'SolderLab requires hardware permissions to scan circuit boards and store inspection records.',
-      'id': 'SolderLab memerlukan akses perangkat keras untuk memindai papan sirkuit dan mencatat data inspeksi.',
+      'en': 'SolderLab only requests camera hardware access to scan PCBs offline within a private app sandbox.',
+      'id': 'SolderLab hanya meminta izin kamera untuk memindai PCB secara offline di sandbox privat aplikasi.',
     },
     'cameraPermissionTitle': {
       'en': 'Camera Hardware Access',
       'id': 'Izin Kamera Perangkat',
     },
     'cameraPermissionDesc': {
-      'en': 'Used to capture solder joints on through-hole components and detect multiple pads in real-time.',
-      'id': 'Digunakan untuk membidik sambungan solder kaki komponen through-hole dan mendeteksi multi-titik pad.',
+      'en': 'Used to capture solder joints on circuit boards and inspect multiple pads in real-time.',
+      'id': 'Digunakan untuk membidik sambungan solder pada papan PCB dan memeriksa banyak pad secara real-time.',
     },
-    'storagePermissionTitle': {
-      'en': 'Storage & Directory Access',
-      'id': 'Izin Penyimpanan & Direktori',
+    'localSandboxTitle': {
+      'en': 'Private Offline Sandbox (No Storage Permission)',
+      'id': 'Sandbox Privat Offline (Tanpa Izin Penyimpanan)',
     },
-    'storagePermissionDesc': {
-      'en': 'Used to save inspection evidence images, local SQLite database tables, and PDF/CSV reports.',
-      'id': 'Digunakan untuk menyimpan file bukti foto inspeksi, tabel basis data riwayat, dan berkas ekspor PDF/CSV.',
+    'localSandboxDesc': {
+      'en': 'All inspection records, AI weights, and photos stay inside the app sandbox with backup disabled and zero internet access.',
+      'id': 'Seluruh data inspeksi, model AI, dan foto tersimpan di sandbox aplikasi tanpa backup cloud dan tanpa akses internet.',
     },
     'privacyGuarantee': {
       'en': 'This application does not run in the background when minimized or closed. All camera feeds and computing processes are automatically released for battery efficiency and privacy.',

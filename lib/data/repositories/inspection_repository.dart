@@ -258,7 +258,10 @@ class InspectionRepository {
       try {
         final mainImg = File(inspection.imagePath);
         if (await mainImg.exists()) await mainImg.delete();
-      } catch (_) {}
+      } catch (e, st) {
+        developer.log('Gagal menghapus foto utama ${inspection.imagePath}: $e',
+            name: 'InspectionRepository', stackTrace: st);
+      }
 
       // Hapus file crop titik solder
       for (final joint in inspection.joints) {
@@ -266,7 +269,10 @@ class InspectionRepository {
           try {
             final cropImg = File(joint.cropImagePath!);
             if (await cropImg.exists()) await cropImg.delete();
-          } catch (_) {}
+          } catch (e, st) {
+            developer.log('Gagal menghapus crop ${joint.cropImagePath}: $e',
+                name: 'InspectionRepository', stackTrace: st);
+          }
         }
       }
     }

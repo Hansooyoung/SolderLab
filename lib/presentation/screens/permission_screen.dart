@@ -1,13 +1,16 @@
+import 'dart:developer' as developer;
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/animations/anim_kit.dart';
 import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/app_logo.dart';
 import 'main_navigation_scaffold.dart';
-import '../../core/animations/anim_kit.dart';
 
-/// Halaman Permintaan Perizinan Aplikasi SolderLab (Kamera & Penyimpanan)
+/// Halaman Permintaan Perizinan Aplikasi SolderLab (Kamera Real-Time & Info Sandbox Offline)
 class PermissionScreen extends ConsumerStatefulWidget {
   const PermissionScreen({super.key});
 
@@ -16,8 +19,62 @@ class PermissionScreen extends ConsumerStatefulWidget {
 }
 
 class _PermissionScreenState extends ConsumerState<PermissionScreen> {
+  static const MethodChannel _platformChannel = MethodChannel('com.solderlab.app/platform');
   bool _cameraGranted = true;
-  bool _storageGranted = true;
+  bool _isRequesting = false;
+
+  Future<bool> _requestOsCameraPermission() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final granted = await _platformChannel.invokeMethod<bool>('requestCameraPermission');
+      return granted ?? false;
+    } on MissingPluginException {
+      return true;
+    } catch (e, st) {
+      developer.log('Permintaan izin kamera gagal: $e', name: 'PermissionScreen', stackTrace: st);
+      return false;
+    }
+  }
+
+  Future<void> _onContinue() async {
+    if (_isRequesting) return;
+    if (!_cameraGranted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Aktifkan izin kamera agar pemindai solder dapat berjalan.'),
+          backgroundColor: AppTheme.failRed,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isRequesting = true);
+    try {
+      final osGranted = await _requestOsCameraPermission();
+      if (!mounted) return;
+      if (!osGranted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Izin kamera ditolak oleh sistem Android. Izinkan kamera untuk memindai PCB.'),
+            backgroundColor: AppTheme.failRed,
+          ),
+        );
+        return;
+      }
+
+      await ref.read(repositoryProvider).setPermissionGranted(true);
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          SolderPageRoute(builder: (_) => const MainNavigationScaffold()),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isRequesting = false);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +119,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
               ),
               const SizedBox(height: 24),
 
-              // 1. Izin Kamera
+              // 1. Izin Kamera (aktif)
               _buildPermissionTile(
                 icon: Icons.camera_alt_outlined,
                 title: ref.tr('cameraPermissionTitle'),
@@ -72,13 +129,42 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
               ),
               const SizedBox(height: 12),
 
-              // 2. Izin Penyimpanan & Direktori
-              _buildPermissionTile(
-                icon: Icons.folder_outlined,
-                title: ref.tr('storagePermissionTitle'),
-                description: ref.tr('storagePermissionDesc'),
-                isGranted: _storageGranted,
-                onToggle: (val) => setState(() => _storageGranted = val),
+              // 2. Informasi Sandbox Privat Offline (tanpa izin penyimpanan eksternal)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: AppTheme.cardDecoration(),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.softSky,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.lock_outline_rounded, color: AppTheme.slateBlue, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            ref.tr('localSandboxTitle'),
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            ref.tr('localSandboxDesc'),
+                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.3),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.verified_user_outlined, color: AppTheme.passGreen, size: 20),
+                  ],
+                ),
               ),
               const SizedBox(height: 16),
 
@@ -109,15 +195,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton(
-                  onPressed: () async {
-                    await ref.read(repositoryProvider).setPermissionGranted(true);
-                    if (context.mounted) {
-                      Navigator.pushReplacement(
-                        context,
-                        SolderPageRoute(builder: (_) => const MainNavigationScaffold()),
-                      );
-                    }
-                  },
+                  onPressed: _isRequesting ? null : _onContinue,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.slateBlue,
                     foregroundColor: Colors.white,

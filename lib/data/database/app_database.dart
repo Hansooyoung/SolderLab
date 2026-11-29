@@ -1,28 +1,27 @@
-import 'dart:io';
+import 'dart:developer' as developer;
 import 'package:path/path.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
 import '../../core/constants/app_constants.dart';
 
 /// Database Helper SQLite Lokal untuk QC Solder
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
+  static Future<Database>? _openingDatabase;
   static String customDbName = AppConstants.dbName;
 
   AppDatabase._init();
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB(customDbName);
-    return _database!;
+    _openingDatabase ??= _initDB(customDbName).then((db) {
+      _database = db;
+      return db;
+    }).whenComplete(() => _openingDatabase = null);
+    return _openingDatabase!;
   }
 
   Future<Database> _initDB(String filePath) async {
-    if (Platform.isWindows || Platform.isLinux) {
-      sqfliteFfiInit();
-      databaseFactory = databaseFactoryFfi;
-    }
-
     final path = filePath == inMemoryDatabasePath
         ? inMemoryDatabasePath
         : join(await getDatabasesPath(), filePath);
@@ -46,14 +45,18 @@ class AppDatabase {
         await db.execute('ALTER TABLE inspections ADD COLUMN is_rework INTEGER NOT NULL DEFAULT 0');
         await db.execute('ALTER TABLE inspections ADD COLUMN parent_inspection_id INTEGER REFERENCES inspections(id) ON DELETE SET NULL');
         await db.execute('CREATE INDEX IF NOT EXISTS idx_inspections_rework ON inspections(parent_inspection_id)');
-      } catch (_) {}
+      } catch (e, st) {
+        developer.log('Migrasi DB v1->v2 dilewati: $e', name: 'AppDatabase', stackTrace: st);
+      }
     }
     if (oldVersion < 3) {
       try {
         await db.execute(
           "UPDATE app_settings SET setting_value = '0.50' WHERE setting_key = 'confidence_threshold' AND setting_value IN ('0.70', '0.40')",
         );
-      } catch (_) {}
+      } catch (e, st) {
+        developer.log('Migrasi DB v2->v3 dilewati: $e', name: 'AppDatabase', stackTrace: st);
+      }
     }
     if (oldVersion < 4) {
       try {
@@ -74,7 +77,9 @@ class AppDatabase {
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
-      } catch (_) {}
+      } catch (e, st) {
+        developer.log('Migrasi DB v3->v4 dilewati: $e', name: 'AppDatabase', stackTrace: st);
+      }
     }
   }
 
@@ -246,7 +251,11 @@ class AppDatabase {
   }
 
   Future<void> close() async {
-    final db = await instance.database;
-    db.close();
+    final db = _database;
+    _database = null;
+    _openingDatabase = null;
+    if (db != null && db.isOpen) {
+      await db.close();
+    }
   }
 }

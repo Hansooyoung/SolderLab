@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,7 +59,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _stagingSizeMb = totalBytes / (1024.0 * 1024.0);
         });
       }
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Gagal menghitung cache qc_staging: $e', name: 'SettingsScreen', stackTrace: st);
+    }
   }
 
   Future<void> _clearStagingCache() async {
@@ -76,7 +79,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           }
         }
       }
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Gagal membersihkan cache qc_staging: $e', name: 'SettingsScreen', stackTrace: st);
+    }
     await _measureStagingCache();
     if (mounted) {
       setState(() => _isClearingCache = false);

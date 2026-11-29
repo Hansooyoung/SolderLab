@@ -68,10 +68,19 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             return;
                           }
                           final path = await ExportService.exportToCsv(list);
+                          final shared = await ExportService.shareExportFile(
+                            path,
+                            mimeType: 'text/csv',
+                            title: 'Bagikan Riwayat SolderLab (CSV)',
+                          );
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Riwayat diekspor ke: $path'),
+                                content: Text(
+                                  shared
+                                      ? 'Membuka pilihan simpan/bagikan CSV (${list.length} sesi).'
+                                      : 'Riwayat diekspor ke: $path',
+                                ),
                                 backgroundColor: AppTheme.slateBlue,
                               ),
                             );

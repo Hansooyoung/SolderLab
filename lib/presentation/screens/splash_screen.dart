@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_theme.dart';
@@ -70,7 +71,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerPr
         AppDatabase.instance.database,
         ref.read(aiServiceProvider.future),
       ]);
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Inisialisasi awal Splash mengalami kendala: $e', name: 'SplashScreen', stackTrace: st);
+    }
 
     await Future.delayed(const Duration(milliseconds: 2400));
     if (!mounted) return;

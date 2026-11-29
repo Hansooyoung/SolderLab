@@ -249,7 +249,7 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
               height: widget.size,
               fit: BoxFit.contain,
               placeholderBuilder: (context) => Image.asset(
-                'assets/branding/app_icon_512.png',
+                'assets/branding/app_icon.png',
                 width: widget.size,
                 height: widget.size,
                 fit: BoxFit.contain,

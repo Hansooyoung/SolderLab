@@ -7,6 +7,7 @@ import 'package:qc_solder/data/models/inspection_joint_model.dart';
 import 'package:qc_solder/data/models/inspection_model.dart';
 import 'package:qc_solder/services/ai/solder_localizer_service.dart';
 import 'package:qc_solder/services/ai/solder_model_engine.dart';
+import 'package:qc_solder/services/export/export_service.dart';
 
 void main() {
   group('Unit Test: Bounding Box & IoU', () {
@@ -129,6 +130,19 @@ void main() {
 
       final predSmd = engine.predict(patch, 0.999, boardType: AppConstants.boardSmdMixed);
       expect(predSmd.result, equals(AppConstants.statusUncertain));
+    });
+  });
+
+  group('Unit Test: Export CSV Formula Neutralization (CWE-1236)', () {
+    test('Neutralizes formula trigger prefixes while preserving valid numbers and quotes', () {
+      expect(ExportService.escapeCsvCell('=CMD|calc'), equals('"\'=CMD|calc"'));
+      expect(ExportService.escapeCsvCell('+SUM(A1:A2)'), equals('"\'+SUM(A1:A2)"'));
+      expect(ExportService.escapeCsvCell('@SUM(1,2)'), equals('"\'@SUM(1,2)"'));
+      expect(ExportService.escapeCsvCell('-1+cmd'), equals('"\'-1+cmd"'));
+      expect(ExportService.escapeCsvCell('\tcmd'), equals('"\'\tcmd"'));
+      expect(ExportService.escapeCsvCell('-'), equals('"-"'));
+      expect(ExportService.escapeCsvCell('-0.4146'), equals('"-0.4146"'));
+      expect(ExportService.escapeCsvCell('He said "OK"'), equals('"He said ""OK"""'));
     });
   });
 }

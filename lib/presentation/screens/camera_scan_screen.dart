@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -68,10 +69,24 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     if (_cameraController?.value.isStreamingImages ?? false) {
       try {
         _cameraController?.stopImageStream();
-      } catch (_) {}
+      } catch (e, st) {
+        developer.log('Stop stream saat dispose gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+      }
     }
     _cameraController?.dispose();
     super.dispose();
+  }
+
+  Future<void> _cleanupTempFile(String? path) async {
+    if (path == null || path.isEmpty) return;
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (e, st) {
+      developer.log('Pembersihan berkas staging dilewati ($path): $e', name: 'CameraScanScreen', stackTrace: st);
+    }
   }
 
   @override
@@ -83,7 +98,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         if (_cameraController!.value.isStreamingImages) {
           try {
             _cameraController!.stopImageStream();
-          } catch (_) {}
+          } catch (e, st) {
+            developer.log('Stop stream saat pause gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+          }
         }
         _cameraController!.dispose();
         _cameraController = null;
@@ -176,12 +193,15 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
               });
             }
           }
-        } catch (_) {
+        } catch (e, st) {
+          developer.log('Frame live dilewati: $e', name: 'CameraScanScreen', stackTrace: st);
         } finally {
           _isProcessingLiveFrame = false;
         }
       });
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Mulai stream kamera gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+    }
   }
 
   Future<void> _stopLiveStreamDetection() async {
@@ -189,7 +209,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     if (controller != null && controller.value.isInitialized && controller.value.isStreamingImages) {
       try {
         await controller.stopImageStream();
-      } catch (_) {}
+      } catch (e, st) {
+        developer.log('Hentikan stream kamera gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+      }
     }
   }
 
@@ -211,7 +233,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       _isFlashOn = !_isFlashOn;
       await _cameraController!.setFlashMode(_isFlashOn ? FlashMode.torch : FlashMode.off);
       setState(() {});
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Ubah mode flash gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+    }
   }
 
   Future<void> _setZoom(double zoom) async {
@@ -222,7 +246,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       setState(() {
         _currentZoomLevel = target;
       });
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Ubah zoom kamera gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+    }
   }
 
   Future<void> _captureAndAnalyze() async {
@@ -235,6 +261,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     });
 
     HapticFeedback.mediumImpact();
+    String? rawCapturePath;
+    String? optimizedStagingPath;
 
     try {
       // 0. Hentikan image stream agar perangkat kamera siap memotret resolusi tinggi tanpa tabrakan buffer
@@ -242,7 +270,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
       // 1. Ambil Foto Resolusi Tinggi
       final XFile photoFile = await _cameraController!.takePicture();
-      final bytes = await File(photoFile.path).readAsBytes();
+      rawCapturePath = photoFile.path;
+      final bytes = await File(rawCapturePath).readAsBytes();
 
       final blurThreshold = await ref.read(repositoryProvider).getDoubleSetting(
             'blur_threshold',
@@ -259,6 +288,13 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         blurThreshold: blurThreshold,
         metadata: aiMeta,
       );
+      optimizedStagingPath = precheck.optimizedImagePath;
+
+      // Begitu salinan 1600px teroptimasi jadi, hapus berkas mentah kamera penuh dari cache
+      if (optimizedStagingPath != null && rawCapturePath != optimizedStagingPath) {
+        await _cleanupTempFile(rawCapturePath);
+        rawCapturePath = null;
+      }
 
       if (!precheck.isQualityPass) {
         final msgLower = precheck.qualityMessage.toLowerCase();
@@ -318,7 +354,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         context,
         SolderPageRoute(
           builder: (_) => JointReviewScreen(
-            imagePath: precheck.optimizedImagePath ?? photoFile.path,
+            imagePath: optimizedStagingPath ?? rawCapturePath!,
             initialBoxes: targetBoxes,
             isRework: widget.isRework,
             parentInspectionId: widget.parentInspectionId,
@@ -337,6 +373,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         _startLiveStreamDetection();
       }
     } finally {
+      await _cleanupTempFile(rawCapturePath);
+      await _cleanupTempFile(optimizedStagingPath);
       if (mounted) {
         setState(() {
           _isProcessing = false;

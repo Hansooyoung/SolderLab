@@ -2,7 +2,7 @@
 /// Asisten Belajar & Kendali Mutu Solder untuk Semua Teknisi Pemula
 class AppConstants {
   static const String appName = 'SolderLab';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.0.1';
   static const String dbName = 'solderlab.db';
   static const int dbVersion = 4;
   static const String defaultModelVersion = 'Soldy-Net-V6';

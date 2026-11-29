@@ -196,10 +196,15 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
             tooltip: 'Ekspor PDF',
             onPressed: () async {
               final path = await ExportService.exportInspectionToPdf(item);
+              final shared = await ExportService.shareExportFile(
+                path,
+                mimeType: 'application/pdf',
+                title: 'Bagikan Laporan PDF SolderLab',
+              );
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Laporan PDF: $path'),
+                    content: Text(shared ? 'Membuka pilihan bagikan/simpan PDF...' : 'Laporan PDF: $path'),
                     backgroundColor: AppTheme.slateBlue,
                   ),
                 );

@@ -1,4 +1,6 @@
+import 'dart:developer' as developer;
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -6,6 +8,46 @@ import '../../data/models/inspection_model.dart';
 
 /// Service Ekspor Data Riwayat Inspeksi (CSV & PDF)
 class ExportService {
+  static const MethodChannel _platformChannel = MethodChannel('com.solderlab.app/platform');
+
+  /// Netralkan karakter pemicu formula Excel/Calc (CWE-1236) dan escape tanda kutip CSV.
+  static String escapeCsvCell(dynamic val) {
+    var text = val?.toString() ?? '';
+    if (text.isNotEmpty) {
+      final first = text[0];
+      final isFormulaPrefix = first == '=' ||
+          first == '+' ||
+          first == '@' ||
+          first == '\t' ||
+          first == '\r' ||
+          (first == '-' && text.length > 1 && double.tryParse(text) == null);
+      if (isFormulaPrefix) {
+        text = "'$text";
+      }
+    }
+    return '"${text.replaceAll('"', '""')}"';
+  }
+
+  /// Buka Share Sheet sistem Android lewat scoped FileProvider agar file mudah diambil user.
+  static Future<bool> shareExportFile(
+    String filePath, {
+    required String mimeType,
+    required String title,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _platformChannel.invokeMethod<bool>('shareExportFile', {
+        'path': filePath,
+        'mimeType': mimeType,
+        'title': title,
+      });
+      return ok ?? false;
+    } catch (e, st) {
+      developer.log('Share intent dilewati: $e', name: 'ExportService', stackTrace: st);
+      return false;
+    }
+  }
+
   /// Ekspor Riwayat Inspeksi ke Berkas CSV Terstruktur
   static Future<String> exportToCsv(List<InspectionModel> inspections) async {
     final List<List<dynamic>> rows = [
@@ -72,7 +114,7 @@ class ExportService {
 
     final csvBuffer = StringBuffer();
     for (final row in rows) {
-      csvBuffer.writeln(row.map((val) => '"${val.toString().replaceAll('"', '""')}"').join(','));
+      csvBuffer.writeln(row.map(escapeCsvCell).join(','));
     }
     final csvString = csvBuffer.toString();
 
@@ -229,7 +271,8 @@ class ExportService {
       await exportDir.create(recursive: true);
     }
 
-    final filePath = '${exportDir.path}/Laporan_${inspection.inspectionCode}.pdf';
+    final safeCode = inspection.inspectionCode.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final filePath = '${exportDir.path}/Laporan_$safeCode.pdf';
     final file = File(filePath);
     await file.writeAsBytes(await pdf.save());
 

@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,7 +61,9 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
           }
         }),
       );
-    } catch (_) {}
+    } catch (e, st) {
+      developer.log('Gagal membaca dimensi citra review: $e', name: 'JointReviewScreen', stackTrace: st);
+    }
   }
 
   Rect _calculateFittedRect(BoxConstraints constraints) {
