@@ -1,26 +1,27 @@
 # SolderLab
 
 <p align="center">
-  <img src="assets/branding/solderlab_app_cover.png" alt="SolderLab Cover — Asisten Kendali Mutu Solder Bertenaga Soldy AI" width="760"/>
+  <img src="assets/branding/solderlab_app_cover.png" alt="SolderLab — Offline PCB Solder Joint Inspection App" width="760"/>
 </p>
 
-**SolderLab** is an offline-first **PCB Solder Quality Control (QC)** application built with Flutter and powered by **Soldy AI** (`Soldy-Net-V7`) — a pure-Dart, on-device inspection engine designed for general THT, SMD, header, IC socket, and custom PCBs.
+**SolderLab** is an offline Flutter Android app for PCB solder joint inspection using multi-scale localization and pure-Dart machine learning (`Soldy-Net-V7`).
 
 ---
 
-## Core Capabilities
+## Architecture & Implementation
 
-- **On-Device `Soldy-Net-V7` Two-Head Hybrid AI**
-  - 80-dimensional domain-invariant geometric, photometric & Fourier symmetry extractor ([soldy_features.py](ai_training/soldy_features.py) synced with [solder_model_engine.dart](lib/services/ai/solder_model_engine.dart)).
-  - Two-Head architecture: **Head A Binary Solder Gate** (`80 -> 128 -> 64 -> 2` MLPs + 28 ExtraTrees, gate threshold `0.45`) separating genuine solder joints from copper traces, vias, bare pads, and non-PCB surfaces; and **Head B 6-Class Defect Classifier** (`80 -> 160 -> 80 -> 6` MLPs + 40 ExtraTrees) exported as pure JSON ([soldy_v7_model.json](assets/models/soldy_v7_model.json)) — **zero TFLite native binary friction**.
-  - Trained strictly on verified sharp open-source datasets (`PCBSPDefect` Zenodo THT, `zhouyongbing` 1024px PCB, `keremberke`, filtered `ParsaVictor`, purified `AndyLiu`, crisp `furkanulger`, `rltjr_bare_pcb`, and `dtd_negatives`): **97.71% Gate Accuracy** (**97.09% Macro-F1**), **94.76% 6-Class Defect Accuracy** (**87.37% Macro-F1**), and **86.4% Recall / 89.5% Class Match** with **0/300** bare-PCB false positives on unseen held-out full boards.
-- **Multi-Scale Live YUV420 Pre-Scan & Uncut Lead Guard**
-  - Full-color Android `YUV_420_888` / `BGRA8888` real-time pre-scan with chromatic PCB plausibility guard, 7-channel Multi-Scale Integral Image proposal generator, Neural Gate verification, sensor orientation projection, PCA + 16-ray uncut wire rejection, and 4x4 top-quartile sharpness check ([solder_localizer_service.dart](lib/services/ai/solder_localizer_service.dart), [image_quality_checker.dart](lib/core/utils/image_quality_checker.dart)).
-- **Zero-Jank Background Isolate Pipeline**
-  - Full 12MP decode, optical quality assessment (blur/exposure/glare), downscaling, CV localization, cropping, and AI classification run inside `Isolate.run(...)` ([ai_inference_service.dart](lib/services/ai/ai_inference_service.dart)).
-- **Interactive Soldy Mascot & UX**
-  - Animated mascot companion (`SoldyAvatarAnimated`, breathing, natural blinking, reactive `SoldyMood` expressions) and tappable coaching banner (`SoldyCoachBanner`) with reduced-motion and test-safe support.
-  - Persistent Bahasa Indonesia (`id` default) and English (`en`) localization, 1-tap manual joint override in inspection detail, SQLite v5 analytics/Pareto charts, `qc_staging` cache cleanup, and PDF/CSV export.
+- **`Soldy-Net-V7` Two-Head Classifier**
+  - Extracts an 80-dimensional feature vector covering photometry, local gradients, concentric rings, angular Fourier harmonics, and outer solder-mask consistency ([soldy_features.py](ai_training/soldy_features.py), [solder_model_engine.dart](lib/services/ai/solder_model_engine.dart)).
+  - **Head A (Solder Gate):** 2 MLPs (`80 -> 128 -> 64 -> 2`) + 28 ExtraTrees at calibrated threshold `0.45` to separate actual solder joints from copper traces, vias, bare pads, uncut leads, and background textures.
+  - **Head B (6-Class Defect Classifier):** 2 MLPs (`80 -> 160 -> 80 -> 6`) + 40 ExtraTrees exported as JSON ([soldy_v7_model.json](assets/models/soldy_v7_model.json)) so inference runs natively in Dart without external runtime binaries.
+  - **Training Data & Measured Evaluation:** Curated from public open-source PCB/solder datasets (`PCBSPDefect`, `zhouyongbing`, `keremberke`, filtered `ParsaVictor`, pruned `AndyLiu`, high-res `furkanulger` crops, `rltjr_bare_pcb`, and `dtd_negatives` hard negatives).
+    - Held-out patch split: Head A Gate `97.71%` accuracy (`0.52` sweep, `N = 3,882`); Head B 6-class classifier `94.76%` accuracy / `87.37%` Macro-F1 (`N = 2,865`).
+    - Held-out full-board test at calibrated threshold `0.45` on unseen `zhouyongbing` boards (`10` boards): `57/66` (`86.4%`) joint recall, `51/57` (`89.5%`) class match, `0/300` false positives on unseen bare un-soldered PCBs (`9/454` on DTD textures in capture mode).
+- **Live Camera Pre-Scan & Optical Checks**
+  - Processes Android `YUV_420_888` / `BGRA8888` preview frames using PCB mask plausibility filtering, 7-channel multi-scale integral proposals, neural gate verification, and sensor orientation projection ([solder_localizer_service.dart](lib/services/ai/solder_localizer_service.dart)).
+  - Photo capture checks 4x4 top-quartile sharpness, brightness/glare bounds, PCA + 16-ray uncut wire rejection, and inference inside `Isolate.run(...)` ([image_quality_checker.dart](lib/core/utils/image_quality_checker.dart), [ai_inference_service.dart](lib/services/ai/ai_inference_service.dart)).
+- **App Workflow & Local Reporting**
+  - Indonesian (`id`, default) and English (`en`) UI localization, manual per-joint verification and override, SQLite v5 history and Pareto defect chart, temporary staging cleanup, and CSV/PDF report export.
 
 ---
 
