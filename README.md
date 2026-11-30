@@ -4,11 +4,13 @@
   <img src="assets/branding/solderlab_app_cover.png" alt="SolderLab — Offline PCB Solder Joint Inspection App" width="760"/>
 </p>
 
-**SolderLab** is an offline Flutter Android app for PCB solder joint inspection using multi-scale localization and pure-Dart machine learning (`Soldy-Net-V7`).
+**English:** **SolderLab** is an offline Flutter Android app for PCB solder joint inspection using multi-scale localization and pure-Dart machine learning (`Soldy-Net-V7`).
+
+**Bahasa Indonesia:** **SolderLab** adalah aplikasi Android Flutter offline untuk inspeksi sambungan solder PCB menggunakan lokalisasi multi-skala dan machine learning pure-Dart (`Soldy-Net-V7`).
 
 ---
 
-## Architecture & Implementation
+## Architecture & Implementation (EN)
 
 - **`Soldy-Net-V7` Two-Head Classifier**
   - Extracts an 80-dimensional feature vector covering photometry, local gradients, concentric rings, angular Fourier harmonics, and outer solder-mask consistency ([soldy_features.py](ai_training/soldy_features.py), [solder_model_engine.dart](lib/services/ai/solder_model_engine.dart)).
@@ -25,7 +27,24 @@
 
 ---
 
-## Visual Preview
+## Arsitektur & Implementasi (ID)
+
+- **Klasifikator Dua Kepala `Soldy-Net-V7`**
+  - Mengekstrak vektor fitur 80-dimensi dari fotometri, gradien lokal, cincin konsentris, harmonik Fourier angular, dan konsistensi solder-mask luar ([soldy_features.py](ai_training/soldy_features.py), [solder_model_engine.dart](lib/services/ai/solder_model_engine.dart)).
+  - **Head A (Solder Gate):** 2 MLP (`80 -> 128 -> 64 -> 2`) + 28 ExtraTrees pada ambang terkalibrasi `0.45` untuk memisahkan titik solder asli dari jalur tembaga, via, pad kosong, kaki komponen panjang, dan latar belakang.
+  - **Head B (Klasifikator 6 Kelas Cacat):** 2 MLP (`80 -> 160 -> 80 -> 6`) + 40 ExtraTrees dalam format JSON ([soldy_v7_model.json](assets/models/soldy_v7_model.json)) sehingga inferensi berjalan langsung di Dart tanpa runtime biner eksternal.
+  - **Data Latih & Hasil Uji Terukur:** Disusun dari dataset PCB/solder sumber terbuka (`PCBSPDefect`, `zhouyongbing`, `keremberke`, `ParsaVictor` tersaring, `AndyLiu` terkurasi, crop `furkanulger`, `rltjr_bare_pcb`, dan negatif keras `dtd_negatives`).
+    - Uji patch tersisih: akurasi Head A Gate `97.71%` (`sweep 0.52`, `N = 3,882`); akurasi Head B 6-kelas `94.76%` / Macro-F1 `87.37%` (`N = 2,865`).
+    - Uji board penuh tersisih pada ambang `0.45` di 10 board `zhouyongbing`: recall titik `57/66` (`86.4%`), kecocokan kelas `51/57` (`89.5%`), false positive `0/300` pada PCB kosong tanpa solder (`9/454` pada tekstur DTD dalam mode capture).
+- **Pre-Scan Kamera Langsung & Pemeriksaan Optik**
+  - Memproses frame pratinjau Android `YUV_420_888` / `BGRA8888` memakai filter masker PCB, proposal integral multi-skala 7-kanal, verifikasi gate neural, dan proyeksi orientasi sensor ([solder_localizer_service.dart](lib/services/ai/solder_localizer_service.dart)).
+  - Pemotretan memeriksa ketajaman kuartil atas 4x4, batas kecerahan/silau, penolakan kawat panjang via PCA + 16-ray, serta menjalankan inferensi di `Isolate.run(...)` ([image_quality_checker.dart](lib/core/utils/image_quality_checker.dart), [ai_inference_service.dart](lib/services/ai/ai_inference_service.dart)).
+- **Alur Aplikasi & Pelaporan Lokal**
+  - Lokalisasi UI Bahasa Indonesia (`id`, default) dan Inggris (`en`), koreksi manual per titik solder, riwayat SQLite v5 dengan grafik Pareto cacat, pembersihan berkas sementara, serta ekspor laporan CSV dan PDF.
+
+---
+
+## Visual Preview / Pratinjau Visual
 
 | Splash & Soldy AI | Dashboard Beranda | Setup Meja QC | Kalibrasi Titik | Hasil Soldy AI | Statistik Pareto |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -33,46 +52,46 @@
 
 ---
 
-## Defect Taxonomy (7 Classes)
+## Defect Taxonomy / Taksonomi Cacat (7 Classes / 7 Kelas)
 
-| Code | Status | Description |
-| :--- | :---: | :--- |
-| `PASS_NORMAL` | `PASS` | Clean concave solder fillet wetting pin & pad (`< 90°`) |
-| `D1_BRIDGE` | `FAIL` | Unintended solder bridge shorting adjacent pads or leads |
-| `D2_COLD` | `FAIL` | Dull, disturbed, or grainy cold solder joint |
-| `D3_INSUFFICIENT` | `FAIL` | Starved solder volume / open barrel / poor pad wetting |
-| `D4_EXCESS` | `FAIL` | Bulbous overfilled solder blob hiding pin contour |
-| `D5_PINHOLE` | `FAIL` | Gas pinhole / void / blowhole on solder surface |
-| `NON_SOLDER` | Filtered | Uncut component wire leads, bare traces, component bodies, bench background |
+| Code | Status | Description (EN) | Deskripsi (ID) |
+| :--- | :---: | :--- | :--- |
+| `PASS_NORMAL` | `PASS` | Clean concave solder fillet wetting pin & pad (`< 90°`) | Fillet solder cekung bersih membasahi pin & pad (`< 90°`) |
+| `D1_BRIDGE` | `FAIL` | Unintended solder bridge shorting adjacent pads or leads | Jembatan solder yang menghubungkan dua pad/pin berdekatan |
+| `D2_COLD` | `FAIL` | Dull, disturbed, or grainy cold solder joint | Sambungan solder dingin tampak kusam, kasar, atau retak |
+| `D3_INSUFFICIENT` | `FAIL` | Starved solder volume / open barrel / poor pad wetting | Volume timah kurang / rongga terbuka / pembasahan pad buruk |
+| `D4_EXCESS` | `FAIL` | Bulbous overfilled solder blob hiding pin contour | Timah berlebih menggembung hingga menutupi kontur pin |
+| `D5_PINHOLE` | `FAIL` | Gas pinhole / void / blowhole on solder surface | Lubang gas / rongga kecil pada permukaan solder |
+| `NON_SOLDER` | Filtered | Uncut component wire leads, bare traces, component bodies, bench background | Kaki komponen belum dipotong, jalur tembaga, bodi komponen, latar meja |
 
 ---
 
-## Repository Structure
+## Repository Structure / Struktur Repositori
 
 ```text
-├── lib/                    # Clean-architecture Flutter app (core, data, services, features, presentation)
+├── lib/                    # Flutter app (core, data, services, features, presentation)
 ├── assets/
-│   ├── branding/           # App icons, hero covers, Soldy SVGs & raster PNGs
-│   └── models/             # Soldy-Net-V7 Two-Head model weights, metadata, labels.txt
-├── test/                   # Unit, widget, screenshot, isolate perf & open-source PCB fixture suites
-├── ai_training/            # Python feature extractor, dataset builder & Soldy-Net-V7 training scripts
+│   ├── branding/           # App icons, covers, Soldy SVGs & PNGs
+│   └── models/             # Soldy-Net-V7 model weights, metadata, labels.txt
+├── test/                   # Unit, widget, screenshot, isolate perf & PCB fixture tests
+├── ai_training/            # Python feature extractor, dataset builder & training scripts
 ├── design/                 # qc_solder_ui.figcraft UI/UX artboard source
-└── docs/                   # Real engine screenshot renders
+└── docs/                   # App screenshot renders
 ```
 
 ---
 
-## Running & Testing
+## Running & Testing / Menjalankan & Pengujian
 
 ```bash
-# Install Dart/Flutter dependencies
+# Install dependencies / Pasang dependensi
 flutter pub get
 
-# Static analysis
+# Static analysis / Analisis statis
 flutter analyze --no-pub
 
-# Run complete unit, widget, screenshot & on-device AI verification suite
+# Run tests / Jalankan pengujian unit, widget, screenshot & AI lokal
 flutter test --no-pub --reporter expanded
 ```
 
-To retrain `Soldy-Net-V7` from clean open-source datasets or re-run offline Python validation, see [ai_training/README.md](ai_training/README.md).
+For retraining `Soldy-Net-V7` or running offline Python validation, see [ai_training/README.md](ai_training/README.md) (untuk melatih ulang model atau validasi Python offline, lihat berkas tersebut).
