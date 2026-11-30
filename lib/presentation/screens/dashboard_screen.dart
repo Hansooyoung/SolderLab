@@ -52,12 +52,12 @@ class DashboardScreen extends ConsumerWidget {
                 final coachMessages = hasData
                     ? <String>[
                         'Aktivitas QC: $activeDays Hari Tercatat • ${stats.totalInspections} sesi selesai dengan tingkat rapi ${stats.overallYieldRate.toStringAsFixed(1)}%.',
-                        'Soldy-Net-V6 aktif menyaring kaki komponen panjang yang belum dipotong agar hasil cek fokus pada sambungan timah.',
+                        'Soldy-Net-V7 aktif menyaring kaki komponen panjang yang belum dipotong agar hasil cek fokus pada sambungan timah.',
                         'Tip Soldy: Gunakan cahaya meja netral tanpa silau tajam dan pegang kamera tegak 90° di atas papan PCB.',
                       ]
                     : const <String>[
                         'Hai! Aku Soldy AI. Ketuk tombol di bawah untuk mulai inspeksi titik solder di papan PCB apa pun (THT, IC, Header, SMD).',
-                        'Soldy-Net-V6 otomatis menolak kawat kaki komponen sebelum dipotong dan permukaan beton meja kerja.',
+                        'Soldy-Net-V7 otomatis menolak kawat kaki komponen sebelum dipotong, papan kosong, dan permukaan meja kerja.',
                         'Tip Praktik: Panaskan pad & kaki komponen bersamaan 2–3 detik agar timah membentuk meniskus cekung mengilap.',
                       ];
 
@@ -65,7 +65,7 @@ class DashboardScreen extends ConsumerWidget {
                   index: 0,
                   child: SoldyCoachBanner(
                     mood: mood,
-                    badge: hasData ? 'RINGKASAN SOLDY AI' : 'SOLDY AI V6 SIAP',
+                    badge: hasData ? 'RINGKASAN SOLDY AI' : 'SOLDY AI V7 SIAP',
                     messages: coachMessages,
                     actionLabel: hasData ? 'Scan Papan Baru' : null,
                     onActionTap: hasData

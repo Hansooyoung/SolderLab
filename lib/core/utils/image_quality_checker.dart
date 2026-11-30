@@ -87,38 +87,58 @@ class ImageQualityChecker {
     );
   }
 
-  /// Estimasi ketajaman menggunakan selisih gradien lokal (fast mobile approximation)
+  /// Estimasi ketajaman menggunakan varians gradien piksel berdekatan top-quartile blok 4x4
+  /// agar PCB jarang bertimah di tepi foto tidak salah terklasifikasi blur, sementara blur optik tetap tertolak.
   static double _estimateSharpness(img.Image image) {
-    double sumGrad = 0;
-    double sumSqGrad = 0;
-    int count = 0;
+    final int w = image.width;
+    final int h = image.height;
+    if (w < 16 || h < 16) return 100.0;
 
-    // Ambil area tengah (center 60% ROI) untuk evaluasi fokus
-    final startX = (image.width * 0.2).toInt();
-    final endX = (image.width * 0.8).toInt();
-    final startY = (image.height * 0.2).toInt();
-    final endY = (image.height * 0.8).toInt();
-    final step = max(2, (endX - startX) ~/ 120);
+    final int step = max(2, ((w * 0.88) / 160).toInt());
+    final cellVars = <double>[];
 
-    for (int y = startY; y < endY - 1; y += step) {
-      for (int x = startX; x < endX - 1; x += step) {
-        final p0 = image.getPixel(x, y).luminanceNormalized;
-        final pRight = image.getPixel(x + 1, y).luminanceNormalized;
-        final pBottom = image.getPixel(x, y + 1).luminanceNormalized;
+    for (int gy = 0; gy < 4; gy++) {
+      for (int gx = 0; gx < 4; gx++) {
+        final int x0 = (w * (0.06 + gx * 0.22)).toInt().clamp(0, w - 2);
+        final int x1 = (w * (0.06 + (gx + 1) * 0.22)).toInt().clamp(x0 + 1, w - 1);
+        final int y0 = (h * (0.06 + gy * 0.22)).toInt().clamp(0, h - 2);
+        final int y1 = (h * (0.06 + (gy + 1) * 0.22)).toInt().clamp(y0 + 1, h - 1);
 
-        final double dx = (pRight - p0) * 255.0;
-        final double dy = (pBottom - p0) * 255.0;
-        final double grad = sqrt(dx * dx + dy * dy);
+        double sumGrad = 0;
+        double sumSqGrad = 0;
+        int count = 0;
 
-        sumGrad += grad;
-        sumSqGrad += grad * grad;
-        count++;
+        for (int y = y0; y < y1; y += step) {
+          for (int x = x0; x < x1; x += step) {
+            final p0 = image.getPixel(x, y).luminanceNormalized;
+            final pRight = image.getPixel(x + 1, y).luminanceNormalized;
+            final pBottom = image.getPixel(x, y + 1).luminanceNormalized;
+
+            final double dx = (pRight - p0) * 255.0;
+            final double dy = (pBottom - p0) * 255.0;
+            final double grad = sqrt(dx * dx + dy * dy);
+
+            sumGrad += grad;
+            sumSqGrad += grad * grad;
+            count++;
+          }
+        }
+
+        if (count > 1) {
+          final double mean = sumGrad / count;
+          final double variance = max(0.0, (sumSqGrad / count) - (mean * mean));
+          cellVars.add(variance);
+        }
       }
     }
 
-    if (count <= 1) return 100.0;
-    final double mean = sumGrad / count;
-    final double variance = (sumSqGrad / count) - (mean * mean);
-    return max(0.0, variance);
+    if (cellVars.isEmpty) return 100.0;
+    cellVars.sort((a, b) => b.compareTo(a));
+    final int take = min(4, cellVars.length);
+    double sumTop = 0;
+    for (int i = 0; i < take; i++) {
+      sumTop += cellVars[i];
+    }
+    return sumTop / take;
   }
 }

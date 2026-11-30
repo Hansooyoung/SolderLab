@@ -151,18 +151,106 @@ class SolderFeatures {
   }
 }
 
-/// Ekstraktor Fitur 48-Dimensi Invarian Domain Soldy-Net-V6 (100% sinkron bit-ke-bit dengan Python soldy_features.py).
+/// Ekstraktor Fitur 80-Dimensi Invarian Domain Soldy-Net-V7 (100% sinkron bit-ke-bit dengan Python soldy_features.py).
+/// Fitur 0..47 menjaga struktur V6, fitur 48..79 menambah profil kerucut matte, simetri harmonik Fourier,
+/// konsistensi mask 4-sudut, lubang tembaga kosong, dan pembeda permukaan kayu/kulit non-PCB.
 class SoldyV6FeatureExtractor {
-  static const int featureCount = 48;
+  static const int featureCount = 80;
   static const int gridN = 32;
   static const int totalPx = gridN * gridN;
 
   static final _Masks _m = _Masks();
 
-  static Float32List extract(img.Image patch) {
+  static ({double maxExit, double aniso, double rLam2, double rLam1, double fillBb, double circ, double e0, double e1, double e3})
+      _morphStats(Uint8List maskBin) {
+    double topM = 0, botM = 0, leftM = 0, rightM = 0;
+    for (int y = 0; y < 3; y++) {
+      for (int x = 0; x < gridN; x++) {
+        if (maskBin[y * gridN + x] == 1) topM++;
+        if (maskBin[(gridN - 1 - y) * gridN + x] == 1) botM++;
+      }
+    }
+    for (int x = 0; x < 3; x++) {
+      for (int y = 0; y < gridN; y++) {
+        if (maskBin[y * gridN + x] == 1) leftM++;
+        if (maskBin[y * gridN + (gridN - 1 - x)] == 1) rightM++;
+      }
+    }
+    topM /= (3 * gridN);
+    botM /= (3 * gridN);
+    leftM /= (3 * gridN);
+    rightM /= (3 * gridN);
+    final maxExit = math.max(math.max(topM, botM), math.max(leftM, rightM));
+
+    int mCount = 0;
+    double sumMx = 0, sumMy = 0;
+    int minMx = gridN, maxMx = 0, minMy = gridN, maxMy = 0;
+    for (int y = 0; y < gridN; y++) {
+      for (int x = 0; x < gridN; x++) {
+        if (maskBin[y * gridN + x] == 1) {
+          mCount++;
+          sumMx += x;
+          sumMy += y;
+          if (x < minMx) minMx = x;
+          if (x > maxMx) maxMx = x;
+          if (y < minMy) minMy = y;
+          if (y > maxMy) maxMy = y;
+        }
+      }
+    }
+
+    double aniso = 0, rLam2 = 0, rLam1 = 0, fillBb = 0, circ = 0;
+    if (mCount >= 4) {
+      final cx = sumMx / mCount;
+      final cy = sumMy / mCount;
+      double cxx = 0, cyy = 0, cxy = 0;
+      for (int y = 0; y < gridN; y++) {
+        for (int x = 0; x < gridN; x++) {
+          if (maskBin[y * gridN + x] == 1) {
+            final dx = x - cx;
+            final dy = y - cy;
+            cxx += dx * dx;
+            cyy += dy * dy;
+            cxy += dx * dy;
+          }
+        }
+      }
+      cxx /= mCount;
+      cyy /= mCount;
+      cxy /= mCount;
+      final tr = cxx + cyy;
+      final diff = math.sqrt((cxx - cyy) * (cxx - cyy) + 4.0 * cxy * cxy);
+      final lam1 = math.max(1e-4, 0.5 * (tr + diff));
+      final lam2 = math.max(1e-4, 0.5 * (tr - diff));
+      aniso = (lam1 - lam2) / (lam1 + lam2);
+      rLam2 = math.sqrt(lam2) / 16.0;
+      rLam1 = math.sqrt(lam1) / 16.0;
+      final majorLen = math.max(2.0, 2.0 * math.sqrt(lam1));
+      final bw = (maxMx - minMx + 1).toDouble();
+      final bh = (maxMy - minMy + 1).toDouble();
+      fillBb = mCount / (bw * bh);
+      circ = math.min(1.0, (4.0 * mCount) / (math.pi * majorLen * majorLen));
+    }
+
+    final exits = [topM, botM, leftM, rightM]..sort((a, b) => b.compareTo(a));
+    return (
+      maxExit: maxExit,
+      aniso: aniso,
+      rLam2: rLam2,
+      rLam1: rLam1,
+      fillBb: fillBb,
+      circ: circ,
+      e0: exits[0],
+      e1: exits[1],
+      e3: exits[3],
+    );
+  }
+
+  static Float32List extract(img.Image patch, {int expectedCount = featureCount}) {
     final w = patch.width;
     final h = patch.height;
-    final f = Float32List(featureCount);
+    final outLen = expectedCount > 0 ? expectedCount : featureCount;
+    final f = Float32List(outLen);
     if (w <= 0 || h <= 0) return f;
 
     final invMax = patch.maxChannelValue > 0 ? 1.0 / patch.maxChannelValue : 1.0 / 255.0;
@@ -171,6 +259,7 @@ class SoldyV6FeatureExtractor {
     final bArr = Float32List(totalPx);
     final yArr = Float32List(totalPx);
     final satArr = Float32List(totalPx);
+    final chromaArr = Float32List(totalPx);
 
     // Bilinear sampling exact match: gx = x * (w - 1) / 31.0, gy = y * (h - 1) / 31.0
     final sxScale = w > 1 ? (w - 1) / 31.0 : 0.0;
@@ -207,7 +296,9 @@ class SoldyV6FeatureExtractor {
         yArr[pIdx] = l;
         final mx = math.max(rr, math.max(gg, bb));
         final mn = math.min(rr, math.min(gg, bb));
-        satArr[pIdx] = (mx - mn) / (mx + 1e-4);
+        final ch = mx - mn;
+        chromaArr[pIdx] = ch;
+        satArr[pIdx] = ch / (mx + 1e-4);
         pIdx++;
       }
     }
@@ -265,6 +356,7 @@ class SoldyV6FeatureExtractor {
     for (int y = 0; y < gridN; y++) {
       for (int x = 0; x < gridN; x++) {
         final i = y * gridN + x;
+        final isBrightM = yArr[i] > 0.35 && satArr[i] < 0.28;
         if (y >= 1 && y < gridN - 1 && x >= 1 && x < gridN - 1) {
           final gx = (yArr[i + 1] - yArr[i - 1]).abs() * 0.5;
           final gy = (yArr[i + gridN] - yArr[i - gridN]).abs() * 0.5;
@@ -277,13 +369,14 @@ class SoldyV6FeatureExtractor {
             grad55Sum += gVal;
             grad55Count++;
           }
-          if (yArr[i] > 0.35 && satArr[i] < 0.28) {
+          if (isBrightM) {
             metalLapSum += lVal;
             metalLapCount++;
           }
           if (_m.isIn60[i]) in60Lap.add(lVal);
         } else {
           if (_m.radius[i] <= 0.55) grad55Count++;
+          if (isBrightM) metalLapCount++;
           if (_m.isIn60[i]) in60Lap.add(0.0);
         }
       }
@@ -626,7 +719,202 @@ class SoldyV6FeatureExtractor {
     f[46] = math.min(w, h) / math.max(1, math.max(w, h));
     f[47] = (satMid / _m.midCount) - f[39];
 
-    for (int i = 0; i < featureCount; i++) {
+    if (outLen > 48) {
+      // === V7 FEATURES [48..79] ===
+      final adapThr = math.max(0.26, outerLuma * 0.72 + 0.10);
+      final adapMetal = Uint8List(totalPx);
+
+      int coneIn65 = 0, coneOuter = 0;
+      double yInnSum = 0, yFilSum = 0;
+      int sharpSteps = 0, smoothRamp = 0;
+      int offVoid = 0;
+      double chCore45 = 0, chOuter = 0;
+      double c400Rg = 0, c400Gb = 0, c400Y = 0;
+      double c401Rg = 0, c401Gb = 0, c401Y = 0;
+      double c410Rg = 0, c410Gb = 0, c410Y = 0;
+      double c411Rg = 0, c411Gb = 0, c411Y = 0;
+
+      double sumYrF = 0;
+      int countYrF = 0;
+
+      double rgOut = 0, gbOut = 0, rbOut = 0;
+      int greenOut = 0, redOut = 0, blueOut = 0, skinWood = 0;
+      int brassRing = 0, darkHole22 = 0;
+      double yCore45Sum = 0, rCore45Sum = 0, gCore45Sum = 0, bCore45Sum = 0;
+      double rOuterSum = 0, gOuterSum = 0, bOuterSum = 0;
+      double yDonutSum = 0;
+      int adapDonut = 0, adapC18 = 0;
+      final y50 = <double>[];
+
+      for (int y = 0; y < gridN; y++) {
+        for (int x = 0; x < gridN; x++) {
+          final i = y * gridN + x;
+          final rr = rArr[i], gg = gArr[i], bb = bArr[i];
+          final yv = yArr[i], ch = chromaArr[i], gv = grad[i];
+          final rg = rr - gg, gb = gg - bb, rb = rr - bb;
+
+          final isCone = (yv >= 0.24 && yv <= 0.78 && ch < 0.16);
+          final isAdap = (yv > adapThr && ch < 0.18) ? 1 : 0;
+          adapMetal[i] = isAdap;
+
+          if (_m.isIn65[i] && isCone) coneIn65++;
+          if (_m.isOuter[i] && isCone) coneOuter++;
+          if (_m.isRInner[i]) yInnSum += yv;
+          if (_m.isRFillet[i]) yFilSum += yv;
+          if (_m.isIn70[i]) {
+            if (gv > 0.25) sharpSteps++;
+            if (gv > 0.03 && gv <= 0.15) smoothRamp++;
+          }
+          if (_m.isOffVoid[i] && yv < midLuma - 0.18) offVoid++;
+          if (_m.isCore45[i]) {
+            chCore45 += ch;
+            yCore45Sum += yv;
+            rCore45Sum += rr;
+            gCore45Sum += gg;
+            bCore45Sum += bb;
+          }
+          if (_m.isOuter[i]) {
+            chOuter += ch;
+            rgOut += rg;
+            gbOut += gb;
+            rbOut += rb;
+            rOuterSum += rr;
+            gOuterSum += gg;
+            bOuterSum += bb;
+            if (gg > rr + 0.04 && gg > bb + 0.025) greenOut++;
+            if (rr > gg + 0.10 && gg < rr * 0.62 && bb < rr * 0.68) redOut++;
+            if (bb > rr + 0.06 && bb > gg + 0.02) blueOut++;
+          }
+          if (rr > gg + 0.04 && gg >= rr * 0.56 && gg > bb + 0.03) skinWood++;
+          if (_m.isRingDonut[i]) {
+            yDonutSum += yv;
+            if (isAdap == 1) adapDonut++;
+            if (rr > gg + 0.07 && gg > bb + 0.05 && yv > 0.32) brassRing++;
+          }
+          if (_m.isCenter18[i] && isAdap == 1) adapC18++;
+          if (_m.isCenter22[i] && yv < 0.22) darkHole22++;
+          if (_m.radius[i] <= 0.50) y50.add(yv);
+          if (_m.isRFourier[i]) {
+            sumYrF += yv;
+            countYrF++;
+          }
+          if (y < 7 && x < 7) {
+            c400Rg += rg;
+            c400Gb += gb;
+            c400Y += yv;
+          } else if (y < 7 && x >= 25) {
+            c401Rg += rg;
+            c401Gb += gb;
+            c401Y += yv;
+          } else if (y >= 25 && x < 7) {
+            c410Rg += rg;
+            c410Gb += gb;
+            c410Y += yv;
+          } else if (y >= 25 && x >= 25) {
+            c411Rg += rg;
+            c411Gb += gb;
+            c411Y += yv;
+          }
+        }
+      }
+
+      f[48] = coneIn65 / _m.in65Count;
+      f[49] = coneOuter / _m.outerCount;
+      final yInn = yInnSum / _m.rInnerCount;
+      final yFil = yFilSum / _m.rFilletCount;
+      f[50] = yInn - yFil;
+      f[51] = yFil - outerLuma;
+      f[52] = (sharpSteps - smoothRamp) / _m.in70Count;
+      f[53] = offVoid / _m.offVoidCount;
+      f[54] = (chCore45 / _m.core45Count) - (chOuter / _m.outerCount);
+
+      final cornersV = [
+        [c400Rg / 49.0, c400Gb / 49.0, c400Y / 49.0],
+        [c401Rg / 49.0, c401Gb / 49.0, c401Y / 49.0],
+        [c410Rg / 49.0, c410Gb / 49.0, c410Y / 49.0],
+        [c411Rg / 49.0, c411Gb / 49.0, c411Y / 49.0],
+      ];
+      double maxCd = 0.0;
+      for (int i = 0; i < 4; i++) {
+        for (int j = i + 1; j < 4; j++) {
+          final d = (cornersV[i][0] - cornersV[j][0]).abs() +
+              (cornersV[i][1] - cornersV[j][1]).abs() +
+              0.6 * (cornersV[i][2] - cornersV[j][2]).abs();
+          if (d > maxCd) maxCd = d;
+        }
+      }
+      f[55] = math.max(0.0, 1.0 - maxCd);
+
+      final yrMean = sumYrF / countYrF;
+      double yrSq = 0.0;
+      double c1 = 0, s1 = 0, c2 = 0, s2 = 0, c3 = 0, s3 = 0, c4 = 0, s4 = 0;
+      int fi = 0;
+      for (int i = 0; i < totalPx; i++) {
+        if (_m.isRFourier[i]) {
+          final vc = yArr[i] - yrMean;
+          yrSq += vc * vc;
+          c1 += vc * _m.cos1[fi];
+          s1 += vc * _m.sin1[fi];
+          c2 += vc * _m.cos2[fi];
+          s2 += vc * _m.sin2[fi];
+          c3 += vc * _m.cos3[fi];
+          s3 += vc * _m.sin3[fi];
+          c4 += vc * _m.cos4[fi];
+          s4 += vc * _m.sin4[fi];
+          fi++;
+        }
+      }
+      final denomF = math.sqrt(yrSq / countYrF) + 0.03;
+      final m1 = math.sqrt(c1 * c1 + s1 * s1) / (countYrF * denomF);
+      final m2 = math.sqrt(c2 * c2 + s2 * s2) / (countYrF * denomF);
+      final m3 = math.sqrt(c3 * c3 + s3 * s3) / (countYrF * denomF);
+      final m4 = math.sqrt(c4 * c4 + s4 * s4) / (countYrF * denomF);
+      f[56] = m1;
+      f[57] = m2;
+      f[58] = m3;
+      f[59] = m4;
+      f[60] = (m2 + 0.01) / (m1 + m3 + 0.02);
+
+      final aStats = _morphStats(adapMetal);
+      f[61] = aStats.aniso;
+      f[62] = aStats.fillBb;
+      f[63] = aStats.circ;
+
+      f[64] = rgOut / _m.outerCount;
+      f[65] = gbOut / _m.outerCount;
+      f[66] = rbOut / _m.outerCount;
+      f[67] = greenOut / totalPx;
+      f[68] = redOut / totalPx;
+      f[69] = blueOut / totalPx;
+      f[70] = skinWood / totalPx;
+      f[71] = (brassRing / totalPx) * (darkHole22 / totalPx);
+
+      y50.sort();
+      f[72] = y50[(y50.length * 0.90).floor().clamp(0, y50.length - 1)] -
+          y50[(y50.length * 0.10).floor().clamp(0, y50.length - 1)];
+      f[73] = ((yCore45Sum / _m.core45Count) + 0.05) / (outerLuma + 0.05);
+
+      f[74] = aStats.e0;
+      f[75] = aStats.e1;
+      f[76] = aStats.e3;
+      f[77] = (adapDonut / _m.ringDonutCount) - (adapC18 / _m.center18Count);
+
+      final donutMean = yDonutSum / _m.ringDonutCount;
+      double donutSq = 0.0;
+      for (int i = 0; i < totalPx; i++) {
+        if (_m.isRingDonut[i]) {
+          final d = yArr[i] - donutMean;
+          donutSq += d * d;
+        }
+      }
+      f[78] = math.sqrt(donutSq / _m.ringDonutCount) / (donutMean + 0.05);
+      f[79] = ((rCore45Sum / _m.core45Count - rOuterSum / _m.outerCount).abs() +
+              (gCore45Sum / _m.core45Count - gOuterSum / _m.outerCount).abs() +
+              (bCore45Sum / _m.core45Count - bOuterSum / _m.outerCount).abs()) /
+          3.0;
+    }
+
+    for (int i = 0; i < outLen; i++) {
       if (f[i].isNaN || f[i].isInfinite) f[i] = 0.0;
     }
     return f;
@@ -637,28 +925,52 @@ class _Masks {
   final Float32List radius = Float32List(1024);
   final List<bool> isCore = List<bool>.filled(1024, false);
   final List<bool> isMid = List<bool>.filled(1024, false);
+  final List<bool> isOuter = List<bool>.filled(1024, false);
   final List<bool> isIn60 = List<bool>.filled(1024, false);
   final List<bool> isIn65 = List<bool>.filled(1024, false);
+  final List<bool> isIn70 = List<bool>.filled(1024, false);
   final List<bool> isIn75 = List<bool>.filled(1024, false);
   final List<bool> isCore45 = List<bool>.filled(1024, false);
   final List<bool> isCore28 = List<bool>.filled(1024, false);
   final List<bool> isRingDonut = List<bool>.filled(1024, false);
   final List<bool> isCenter18 = List<bool>.filled(1024, false);
+  final List<bool> isCenter22 = List<bool>.filled(1024, false);
   final List<bool> isCorner = List<bool>.filled(1024, false);
+  final List<bool> isRInner = List<bool>.filled(1024, false);
+  final List<bool> isRFillet = List<bool>.filled(1024, false);
+  final List<bool> isOffVoid = List<bool>.filled(1024, false);
+  final List<bool> isRFourier = List<bool>.filled(1024, false);
 
   late final int coreCount;
   late final int midCount;
   late final int outerCount;
   late final int in60Count;
   late final int in65Count;
+  late final int in70Count;
   late final int core45Count;
   late final int core28Count;
   late final int ringDonutCount;
   late final int center18Count;
+  late final int center22Count;
   late final int cornerCount;
+  late final int rInnerCount;
+  late final int rFilletCount;
+  late final int offVoidCount;
+  late final Float32List cos1;
+  late final Float32List sin1;
+  late final Float32List cos2;
+  late final Float32List sin2;
+  late final Float32List cos3;
+  late final Float32List sin3;
+  late final Float32List cos4;
+  late final Float32List sin4;
 
   _Masks() {
-    int cCore = 0, cMid = 0, cOut = 0, c60 = 0, c65 = 0, c45 = 0, c28 = 0, cRing = 0, c18 = 0, cCrn = 0;
+    int cCore = 0, cMid = 0, cOut = 0, c60 = 0, c65 = 0, c70 = 0, c45 = 0, c28 = 0;
+    int cRing = 0, c18 = 0, c22 = 0, cCrn = 0, cInn = 0, cFil = 0, cVoid = 0;
+    final c1L = <double>[], s1L = <double>[], c2L = <double>[], s2L = <double>[];
+    final c3L = <double>[], s3L = <double>[], c4L = <double>[], s4L = <double>[];
+
     for (int y = 0; y < 32; y++) {
       final dy = (y - 15.5) / 15.5;
       for (int x = 0; x < 32; x++) {
@@ -673,6 +985,7 @@ class _Masks {
           isMid[i] = true;
           cMid++;
         } else {
+          isOuter[i] = true;
           cOut++;
         }
         if (r <= 0.60) {
@@ -682,6 +995,10 @@ class _Masks {
         if (r <= 0.65) {
           isIn65[i] = true;
           c65++;
+        }
+        if (r <= 0.70) {
+          isIn70[i] = true;
+          c70++;
         }
         if (r <= 0.75) isIn75[i] = true;
         if (r <= 0.45) {
@@ -700,9 +1017,37 @@ class _Masks {
           isCenter18[i] = true;
           c18++;
         }
+        if (r <= 0.22) {
+          isCenter22[i] = true;
+          c22++;
+        }
         if (r > 0.88) {
           isCorner[i] = true;
           cCrn++;
+        }
+        if (r > 0.18 && r <= 0.38) {
+          isRInner[i] = true;
+          cInn++;
+        }
+        if (r > 0.38 && r <= 0.60) {
+          isRFillet[i] = true;
+          cFil++;
+        }
+        if (r > 0.12 && r <= 0.62) {
+          isOffVoid[i] = true;
+          cVoid++;
+        }
+        if (r >= 0.22 && r <= 0.72) {
+          isRFourier[i] = true;
+          final a = math.atan2(dy, dx);
+          c1L.add(math.cos(a));
+          s1L.add(math.sin(a));
+          c2L.add(math.cos(2.0 * a));
+          s2L.add(math.sin(2.0 * a));
+          c3L.add(math.cos(3.0 * a));
+          s3L.add(math.sin(3.0 * a));
+          c4L.add(math.cos(4.0 * a));
+          s4L.add(math.sin(4.0 * a));
         }
       }
     }
@@ -711,11 +1056,24 @@ class _Masks {
     outerCount = cOut;
     in60Count = c60;
     in65Count = c65;
+    in70Count = c70;
     core45Count = c45;
     core28Count = c28;
     ringDonutCount = cRing;
     center18Count = c18;
+    center22Count = c22;
     cornerCount = cCrn;
+    rInnerCount = cInn;
+    rFilletCount = cFil;
+    offVoidCount = cVoid;
+    cos1 = Float32List.fromList(c1L);
+    sin1 = Float32List.fromList(s1L);
+    cos2 = Float32List.fromList(c2L);
+    sin2 = Float32List.fromList(s2L);
+    cos3 = Float32List.fromList(c3L);
+    sin3 = Float32List.fromList(s3L);
+    cos4 = Float32List.fromList(c4L);
+    sin4 = Float32List.fromList(s4L);
   }
 }
 
@@ -828,7 +1186,98 @@ class SoldyMlpNet {
   }
 }
 
-/// Metadata & Bobot Model Inferensi Solder (`Soldy-Net-V6` Hybrid + Fallback V5)
+/// Satu Kepala Ansambel Hybrid (Standardized MLPs + ExtraTrees) untuk Gate / Classifier.
+class SoldyHeadPayload {
+  final List<String> classes;
+  final double mlpWeight;
+  final double threshold;
+  final Float32List mean;
+  final Float32List std;
+  final List<SoldyMlpNet> mlps;
+  final List<List<List<double>>> trees;
+
+  const SoldyHeadPayload({
+    required this.classes,
+    required this.mlpWeight,
+    required this.threshold,
+    required this.mean,
+    required this.std,
+    required this.mlps,
+    required this.trees,
+  });
+
+  factory SoldyHeadPayload.fromJson(Map<String, dynamic> json) {
+    final meanList = (json['scaler_mean'] as List).map((e) => (e as num).toDouble()).toList();
+    final stdList = (json['scaler_std'] as List).map((e) => (e as num).toDouble()).toList();
+    final mlpNets = (json['mlps'] as List).map((m) => SoldyMlpNet.fromJson(m as Map<String, dynamic>)).toList();
+    final treeList = (json['trees'] as List).map((t) {
+      return (t as List).map((nd) {
+        return (nd as List).map((v) => (v as num).toDouble()).toList();
+      }).toList();
+    }).toList();
+    return SoldyHeadPayload(
+      classes: (json['classes'] as List).map((e) => e.toString()).toList(),
+      mlpWeight: (json['mlp_weight'] as num?)?.toDouble() ?? 0.72,
+      threshold: (json['threshold'] as num?)?.toDouble() ?? 0.50,
+      mean: Float32List.fromList(meanList),
+      std: Float32List.fromList(stdList),
+      mlps: mlpNets,
+      trees: treeList,
+    );
+  }
+
+  Float64List predictRaw(Float32List rawFeat) {
+    final dim = mean.length;
+    final xz = Float32List(dim);
+    for (int i = 0; i < dim; i++) {
+      xz[i] = (rawFeat[i] - mean[i]) / std[i];
+    }
+
+    final numClasses = classes.length;
+    final pMlp = Float64List(numClasses);
+    for (final mlp in mlps) {
+      final pr = mlp.predictProba(xz);
+      for (int c = 0; c < numClasses; c++) {
+        pMlp[c] += pr[c];
+      }
+    }
+    final invMlp = 1.0 / mlps.length;
+    for (int c = 0; c < numClasses; c++) {
+      pMlp[c] *= invMlp;
+    }
+
+    final pRf = Float64List(numClasses);
+    for (final nodes in trees) {
+      int idx = 0;
+      while (true) {
+        final nd = nodes[idx];
+        if (nd[0] >= 0.5) {
+          for (int c = 0; c < numClasses; c++) {
+            pRf[c] += nd[1 + c];
+          }
+          break;
+        }
+        final fi = nd[1].toInt();
+        final thr = nd[2];
+        idx = (rawFeat[fi] <= thr) ? nd[3].toInt() : nd[4].toInt();
+      }
+    }
+    final invTrees = 1.0 / trees.length;
+    for (int c = 0; c < numClasses; c++) {
+      pRf[c] *= invTrees;
+    }
+
+    final wMlp = mlpWeight;
+    final wRf = 1.0 - wMlp;
+    final blended = Float64List(numClasses);
+    for (int c = 0; c < numClasses; c++) {
+      blended[c] = wMlp * pMlp[c] + wRf * pRf[c];
+    }
+    return blended;
+  }
+}
+
+/// Metadata & Bobot Model Inferensi Solder (`Soldy-Net-V7` Two-Head + V6/Linear Fallback)
 class SolderModelMetadata {
   final String modelName;
   final String datasetSource;
@@ -840,7 +1289,13 @@ class SolderModelMetadata {
   final List<List<double>>? linearWeights;
   final List<double>? linearBiases;
 
-  // Soldy-Net-V6 Hybrid MLP + ExtraTrees Payload
+  // Soldy-Net-V7 Two-Head Payload (Head A Gate + Head B 6-Class Classifier)
+  final bool isV7;
+  final int featureCount;
+  final SoldyHeadPayload? gateHead;
+  final SoldyHeadPayload? classifierHead;
+
+  // Legacy Soldy-Net-V6 Hybrid MLP + ExtraTrees Payload
   final bool isV6;
   final double mlpWeight;
   final Float32List? v6Mean;
@@ -848,7 +1303,7 @@ class SolderModelMetadata {
   final List<SoldyMlpNet>? mlps;
   final List<List<List<double>>>? trees;
 
-  static SolderModelMetadata? _cachedV6;
+  static SolderModelMetadata? _cachedPrimary;
 
   const SolderModelMetadata({
     required this.modelName,
@@ -860,6 +1315,10 @@ class SolderModelMetadata {
     required this.centroids,
     this.linearWeights,
     this.linearBiases,
+    this.isV7 = false,
+    this.featureCount = 80,
+    this.gateHead,
+    this.classifierHead,
     this.isV6 = false,
     this.mlpWeight = 0.80,
     this.v6Mean,
@@ -869,6 +1328,25 @@ class SolderModelMetadata {
   });
 
   factory SolderModelMetadata.fromJson(Map<String, dynamic> json) {
+    if (json['gate'] != null && json['classifier'] != null) {
+      final gate = SoldyHeadPayload.fromJson(json['gate'] as Map<String, dynamic>);
+      final clf = SoldyHeadPayload.fromJson(json['classifier'] as Map<String, dynamic>);
+      return SolderModelMetadata(
+        modelName: json['model_name'] as String? ?? AppConstants.defaultModelVersion,
+        datasetSource: 'Purified Open-Source THT + SMD Multi-Domain (PCBSPDefect, Zhouyongbing, Keremberke, ParsaVictor, AndyLiu)',
+        trainingDate: '2026-11-30',
+        classes: (json['classes'] as List).map((e) => e.toString()).toList(),
+        featureMean: gate.mean.toList(),
+        featureStd: gate.std.toList(),
+        centroids: const [],
+        isV7: true,
+        isV6: true,
+        featureCount: (json['feature_count'] as num?)?.toInt() ?? 80,
+        gateHead: gate,
+        classifierHead: clf,
+      );
+    }
+
     if (json['mlps'] != null && json['trees'] != null) {
       final meanList = (json['scaler_mean'] as List).map((e) => (e as num).toDouble()).toList();
       final stdList = (json['scaler_std'] as List).map((e) => (e as num).toDouble()).toList();
@@ -880,14 +1358,15 @@ class SolderModelMetadata {
       }).toList();
 
       return SolderModelMetadata(
-        modelName: json['model_name'] as String? ?? AppConstants.defaultModelVersion,
-        datasetSource: 'Curated V6 Multi-Source THT + SMD (23,185+ crops, 7 classes)',
+        modelName: json['model_name'] as String? ?? 'Soldy-Net-V6',
+        datasetSource: 'Curated V6 Multi-Source THT + SMD',
         trainingDate: '2026-11-25',
         classes: (json['classes'] as List).map((e) => e.toString()).toList(),
         featureMean: meanList,
         featureStd: stdList,
         centroids: const [],
         isV6: true,
+        featureCount: (json['feature_count'] as num?)?.toInt() ?? 48,
         mlpWeight: (json['mlp_weight'] as num?)?.toDouble() ?? 0.80,
         v6Mean: Float32List.fromList(meanList),
         v6Std: Float32List.fromList(stdList),
@@ -921,15 +1400,17 @@ class SolderModelMetadata {
     );
   }
 
-  /// Metadata tertanam sinkron (dipakai saat sinkron tanpa async init). Jika V6 sudah di-cache, gunakan V6.
+  /// Metadata tertanam sinkron (dipakai saat sinkron tanpa async init). Memprioritaskan V7 -> V6 -> Linear.
   static SolderModelMetadata defaultEmbedded() {
-    if (_cachedV6 != null) return _cachedV6!;
-    final f = File('assets/models/soldy_v6_model.json');
-    if (f.existsSync()) {
-      try {
-        _cachedV6 = SolderModelMetadata.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
-        return _cachedV6!;
-      } catch (_) {}
+    if (_cachedPrimary != null) return _cachedPrimary!;
+    for (final path in ['assets/models/soldy_v7_model.json', 'assets/models/soldy_v6_model.json']) {
+      final f = File(path);
+      if (f.existsSync()) {
+        try {
+          _cachedPrimary = SolderModelMetadata.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
+          return _cachedPrimary!;
+        } catch (_) {}
+      }
     }
 
     return const SolderModelMetadata(
@@ -950,29 +1431,31 @@ class SolderModelMetadata {
     );
   }
 
-  /// Muat model Soldy-Net-V6 utama dari Flutter asset bundle / disk, jatuh ke defaultEmbedded jika gagal.
+  /// Muat model Soldy-Net-V7 utama dari Flutter asset bundle / disk, jatuh ke V6 lalu defaultEmbedded jika gagal.
   static Future<SolderModelMetadata> load({String? customPath}) async {
-    if (_cachedV6 != null && customPath == null) return _cachedV6!;
+    if (_cachedPrimary != null && customPath == null) return _cachedPrimary!;
     try {
       if (customPath != null && File(customPath).existsSync()) {
         final content = await File(customPath).readAsString();
         final loaded = SolderModelMetadata.fromJson(jsonDecode(content) as Map<String, dynamic>);
-        if (loaded.isV6) _cachedV6 = loaded;
+        if (loaded.isV6 || loaded.isV7) _cachedPrimary = loaded;
         return loaded;
       }
 
-      try {
-        final v6Str = await rootBundle.loadString('assets/models/soldy_v6_model.json');
-        final loaded = SolderModelMetadata.fromJson(jsonDecode(v6Str) as Map<String, dynamic>);
-        _cachedV6 = loaded;
-        return loaded;
-      } catch (_) {}
+      for (final assetPath in ['assets/models/soldy_v7_model.json', 'assets/models/soldy_v6_model.json']) {
+        try {
+          final jsonStr = await rootBundle.loadString(assetPath);
+          final loaded = SolderModelMetadata.fromJson(jsonDecode(jsonStr) as Map<String, dynamic>);
+          _cachedPrimary = loaded;
+          return loaded;
+        } catch (_) {}
 
-      final localV6 = File('assets/models/soldy_v6_model.json');
-      if (localV6.existsSync()) {
-        final loaded = SolderModelMetadata.fromJson(jsonDecode(await localV6.readAsString()) as Map<String, dynamic>);
-        _cachedV6 = loaded;
-        return loaded;
+        final localFile = File(assetPath);
+        if (localFile.existsSync()) {
+          final loaded = SolderModelMetadata.fromJson(jsonDecode(await localFile.readAsString()) as Map<String, dynamic>);
+          _cachedPrimary = loaded;
+          return loaded;
+        }
       }
     } catch (_) {}
 
@@ -1001,27 +1484,109 @@ class SolderPrediction {
   });
 }
 
-/// Mesin Inferensi Utama SolderLab (Soldy-Net-V6 Hybrid MLP + ExtraTrees Ensemble)
+/// Mesin Inferensi Utama SolderLab (Soldy-Net-V7 Two-Head Hybrid Ensemble)
 class SolderModelEngine {
   final SolderModelMetadata metadata;
 
   SolderModelEngine({required this.metadata});
 
-  /// Klasifikasi sambungan solder pada seluruh jenis papan PCB memakai Soldy-Net-V6
-  /// atau model linear fallback bila bobot V6 tidak tersedia.
+  /// Skor probabilitas biner [0.0 .. 1.0] bahwa patch ini adalah sambungan solder nyata (Head A Gate).
+  /// Dipakai baik pada pre-scan live kamera maupun filter penangkapan foto.
+  double predictSolderGateScore(img.Image patch) {
+    if (metadata.isV7 && metadata.gateHead != null) {
+      final rawFeat = SoldyV6FeatureExtractor.extract(patch, expectedCount: metadata.featureCount);
+      final pGate = metadata.gateHead!.predictRaw(rawFeat);
+      return pGate.length >= 2 ? pGate[1].clamp(0.0, 1.0) : 0.0;
+    }
+    final pred = predict(patch, AppConstants.defaultConfidenceThreshold);
+    return pred.isSolderJoint ? (1.0 - pred.nonSolderScore) : 0.0;
+  }
+
+  /// Klasifikasi sambungan solder pada seluruh jenis papan PCB memakai Soldy-Net-V7
+  /// atau V6/linear fallback bila bobot V7 tidak tersedia.
   SolderPrediction predict(
     img.Image patch,
     double confidenceThreshold, {
     String boardType = AppConstants.boardGeneralPcb,
   }) {
+    if (metadata.isV7 && metadata.gateHead != null && metadata.classifierHead != null) {
+      return _predictSoldyV7(patch, confidenceThreshold);
+    }
     if (metadata.isV6 && metadata.v6Mean != null && metadata.v6Std != null && metadata.mlps != null && metadata.trees != null) {
       return _predictSoldyV6(patch, confidenceThreshold);
     }
     return _predictLinearFallback(patch, confidenceThreshold);
   }
 
+  SolderPrediction _predictSoldyV7(img.Image patch, double confidenceThreshold) {
+    final gate = metadata.gateHead!;
+    final clf = metadata.classifierHead!;
+    final rawFeat = SoldyV6FeatureExtractor.extract(patch, expectedCount: metadata.featureCount);
+
+    final pGate = gate.predictRaw(rawFeat);
+    final double solderProb = pGate.length >= 2 ? pGate[1].clamp(0.0, 1.0) : 0.0;
+    final double nonSolderProb = (1.0 - solderProb).clamp(0.0, 1.0);
+
+    final pCls = clf.predictRaw(rawFeat);
+    final probsMap = <String, double>{AppConstants.defectNonSolder: nonSolderProb};
+    int bestIdx = 0;
+    double bestProb = -1.0;
+    for (int c = 0; c < clf.classes.length; c++) {
+      final p = pCls[c].clamp(0.0, 1.0);
+      probsMap[clf.classes[c]] = p;
+      if (p > bestProb) {
+        bestProb = p;
+        bestIdx = c;
+      }
+    }
+
+    if (solderProb < gate.threshold) {
+      return SolderPrediction(
+        result: AppConstants.statusUncertain,
+        defectTypeId: null,
+        defectCode: AppConstants.defectNonSolder,
+        confidence: nonSolderProb,
+        classProbabilities: probsMap,
+        isSolderJoint: false,
+        nonSolderScore: nonSolderProb,
+      );
+    }
+
+    final String predictedClass = clf.classes[bestIdx];
+    final (String resultStatus, int? defectId) = _mapPredictionStatus(predictedClass, bestProb, confidenceThreshold);
+
+    return SolderPrediction(
+      result: resultStatus,
+      defectTypeId: defectId,
+      defectCode: predictedClass,
+      confidence: bestProb,
+      classProbabilities: probsMap,
+      isSolderJoint: true,
+      nonSolderScore: nonSolderProb,
+    );
+  }
+
+  (String, int?) _mapPredictionStatus(String predictedClass, double bestProb, double confidenceThreshold) {
+    switch (predictedClass) {
+      case AppConstants.defectPass:
+        return (bestProb >= confidenceThreshold ? AppConstants.statusPass : AppConstants.statusUncertain, 1);
+      case AppConstants.defectD1:
+        return (bestProb >= confidenceThreshold ? AppConstants.statusFail : AppConstants.statusUncertain, 2);
+      case AppConstants.defectD2:
+        return (bestProb >= confidenceThreshold ? AppConstants.statusFail : AppConstants.statusUncertain, 3);
+      case AppConstants.defectD3:
+        return (bestProb >= confidenceThreshold ? AppConstants.statusFail : AppConstants.statusUncertain, 4);
+      case AppConstants.defectD4:
+        return (bestProb >= confidenceThreshold ? AppConstants.statusFail : AppConstants.statusUncertain, 5);
+      case AppConstants.defectD5:
+        return (bestProb >= confidenceThreshold ? AppConstants.statusFail : AppConstants.statusUncertain, 6);
+      default:
+        return (AppConstants.statusUncertain, null);
+    }
+  }
+
   SolderPrediction _predictSoldyV6(img.Image patch, double confidenceThreshold) {
-    final rawFeat = SoldyV6FeatureExtractor.extract(patch);
+    final rawFeat = SoldyV6FeatureExtractor.extract(patch, expectedCount: metadata.featureCount);
     final mean = metadata.v6Mean!;
     final std = metadata.v6Std!;
     final xz = Float32List(SoldyV6FeatureExtractor.featureCount);
@@ -1083,8 +1648,8 @@ class SolderModelEngine {
       }
     }
 
-    // Gerbang mayoritas non-solder (>= 0.52): hindari pembelahan suara 6 kelas menolak titik solder asli
-    final bool isNonSolder = nonSolderProb >= 0.52;
+    // Tolak non-solder jika menjadi kelas probabilitas tertinggi ATAU melampaui 0.45
+    final bool isNonSolder = nonSolderProb >= 0.45 || nonSolderProb >= bestSolderProb;
     if (isNonSolder) {
       return SolderPrediction(
         result: AppConstants.statusUncertain,

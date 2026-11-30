@@ -12,6 +12,7 @@ import '../../core/utils/bounding_box.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
 import '../../services/ai/ai_inference_service.dart';
 import '../../services/ai/solder_localizer_service.dart';
+import '../../services/ai/solder_model_engine.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/bounding_box_overlay.dart';
 import 'joint_review_screen.dart';
@@ -55,6 +56,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   List<NormalizedBoundingBox> _activeBoxes = [];
   bool _isProcessingLiveFrame = false;
   DateTime _lastFrameTime = DateTime.now();
+  int _sensorOrientation = 90;
+  SolderModelEngine? _liveModelEngine;
 
   @override
   void initState() {
@@ -129,6 +132,14 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         (cam) => cam.lensDirection == CameraLensDirection.back,
         orElse: () => _availableCameras.first,
       );
+      _sensorOrientation = backCamera.sensorOrientation;
+
+      // Muat gate neural ringan untuk pre-scan real-time secara asinkron tanpa memblokir kamera
+      SolderModelMetadata.load().then((meta) {
+        if (mounted) {
+          _liveModelEngine = SolderModelEngine(metadata: meta);
+        }
+      });
 
       _cameraController = CameraController(
         backCamera,
@@ -175,19 +186,31 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
         try {
           if (image.planes.isNotEmpty) {
-            final plane = image.planes.first;
-            final liveResult = SolderLocalizerService.analyzeLiveLuminanceFrame(
-              yPlaneBytes: plane.bytes,
+            final yPlane = image.planes[0];
+            final uPlane = image.planes.length > 1 ? image.planes[1] : null;
+            final vPlane = image.planes.length > 2 ? image.planes[2] : null;
+            final liveResult = SolderLocalizerService.analyzeLiveCameraFrame(
+              yPlaneBytes: yPlane.bytes,
               width: image.width,
               height: image.height,
-              bytesPerRow: plane.bytesPerRow,
+              bytesPerRow: yPlane.bytesPerRow,
+              uPlaneBytes: uPlane?.bytes,
+              vPlaneBytes: vPlane?.bytes,
+              uvBytesPerRow: uPlane?.bytesPerRow,
+              uvPixelStride: uPlane?.bytesPerPixel,
+              isBgra: image.format.group == ImageFormatGroup.bgra8888,
               maxJoints: AppConstants.maxJointsLivePreview,
+              modelEngine: _liveModelEngine,
+            );
+            final displayBoxes = SolderLocalizerService.rotateNormalizedBoxesForDisplay(
+              liveResult.boxes,
+              _sensorOrientation,
             );
 
             if (mounted && !_isProcessing) {
               setState(() {
-                _activeBoxes = liveResult.boxes;
-                _detectedJointsCount = liveResult.boxes.length;
+                _activeBoxes = displayBoxes;
+                _detectedJointsCount = displayBoxes.length;
                 _lightStatus = liveResult.lightStatus;
                 _focusStatus = liveResult.focusStatus;
               });
@@ -504,17 +527,31 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Live Camera Preview
+          // 1 & 2. Live Camera Preview + Overlay Bounding Box Panduan dalam satu AspectRatio selaras
           if (_isCameraInitialized && _cameraController != null)
-            CameraPreview(_cameraController!)
+            Builder(
+              builder: (context) {
+                final pvSize = _cameraController!.value.previewSize;
+                final bool isLandscapeSensor = _sensorOrientation == 90 || _sensorOrientation == 270;
+                final double displayAspect = (pvSize != null && pvSize.width > 0 && pvSize.height > 0)
+                    ? (isLandscapeSensor ? (pvSize.height / pvSize.width) : (pvSize.width / pvSize.height))
+                    : _cameraController!.value.aspectRatio;
+                return Center(
+                  child: AspectRatio(
+                    aspectRatio: displayAspect,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CameraPreview(_cameraController!),
+                        BoundingBoxOverlay(boxes: _activeBoxes),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            )
           else
             const Center(child: CircularProgressIndicator(color: AppTheme.accentBlue)),
-
-          // 2. Overlay Bounding Box Panduan
-          if (_isCameraInitialized)
-            BoundingBoxOverlay(
-              boxes: _activeBoxes,
-            ),
 
           // 3. Status Bar Diagnostik Pre-Capture (Lighting, Focus, Target)
           Positioned(

@@ -1,7 +1,7 @@
 {
-  "model_name": "Soldy-Net-V6",
-  "model_version": "6.0.0",
-  "architecture": "Standardized 2x MLP (48->160->80->7) + 40 Depth-8 ExtraTrees Ensemble",
+  "model_name": "Soldy-Net-V7",
+  "model_version": "7.0.0",
+  "architecture": "Two-Head Soldy-Net-V7: Gate (80->128->64->2 + 28 ET) + Classifier (80->160->80->6 + 40 ET)",
   "classes": [
     "PASS_NORMAL",
     "D1_BRIDGE",
@@ -11,10 +11,58 @@
     "D5_PINHOLE",
     "NON_SOLDER"
   ],
-  "feature_count": 48,
-  "held_out_accuracy": 93.59,
-  "held_out_macro_f1": 90.39,
-  "train_samples": 33959,
-  "val_samples": 3823,
-  "artifact_file": "assets/models/soldy_v6_model.json"
+  "feature_count": 80,
+  "gate_threshold": 0.45,
+  "held_out_defect_accuracy": 94.76,
+  "held_out_defect_macro_f1": 87.37,
+  "train_samples": 81222,
+  "val_samples": 3882,
+  "artifact_file": "assets/models/soldy_v7_model.json",
+  "parity_probe": {
+    "fixture": "test/fixtures/clean_tht_board_normal.jpg",
+    "crop_xywh": [
+      0,
+      23,
+      97,
+      98
+    ],
+    "solder_gate_prob": 0.85423,
+    "predicted_class": "PASS_NORMAL",
+    "first_16_features": [
+      0.384336,
+      0.174527,
+      0.471944,
+      0.221502,
+      0.423816,
+      0.250442,
+      -0.202314,
+      0.161765,
+      0.096154,
+      0.079114,
+      0.410811,
+      0.958333,
+      0.430087,
+      0.772109,
+      0.067784,
+      0.098533
+    ],
+    "last_16_features": [
+      -0.038797,
+      0.009401,
+      -0.029396,
+      0.054688,
+      0.0,
+      0.006836,
+      0.0,
+      0.0,
+      0.453144,
+      0.786351,
+      1.0,
+      0.854167,
+      0.479167,
+      -0.791667,
+      0.219994,
+      0.099517
+    ]
+  }
 }

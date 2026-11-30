@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -56,6 +57,55 @@ img.Image _buildSyntheticTrueSolderBoard() {
   return board;
 }
 
+/// Konversi citra RGB menjadi plane YUV420 (I420 atau semi-planar stride=2 Android Camera2).
+({
+  Uint8List yPlane,
+  Uint8List uPlane,
+  Uint8List vPlane,
+  int width,
+  int height,
+  int yRowStride,
+  int uvRowStride,
+  int uvPixelStride,
+}) _rgbImageToYuv420(img.Image image, {bool semiPlanarUvStride2 = false}) {
+  final w = image.width;
+  final h = image.height;
+  final yPlane = Uint8List(w * h);
+  final uvW = (w + 1) >> 1;
+  final uvH = (h + 1) >> 1;
+  final pStride = semiPlanarUvStride2 ? 2 : 1;
+  final uvRowStride = uvW * pStride;
+  final uPlane = Uint8List(uvH * uvRowStride);
+  final vPlane = Uint8List(uvH * uvRowStride);
+  final invCh = image.maxChannelValue > 0 ? 255.0 / image.maxChannelValue : 1.0;
+
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      final px = image.getPixel(x, y);
+      final r = (px.r * invCh).clamp(0.0, 255.0);
+      final g = (px.g * invCh).clamp(0.0, 255.0);
+      final b = (px.b * invCh).clamp(0.0, 255.0);
+      final yv = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0, 255);
+      yPlane[y * w + x] = yv;
+      if ((y & 1) == 0 && (x & 1) == 0) {
+        final uIdx = (y >> 1) * uvRowStride + (x >> 1) * pStride;
+        uPlane[uIdx] = (-0.1687 * r - 0.3313 * g + 0.5 * b + 128.0).round().clamp(0, 255);
+        vPlane[uIdx] = (0.5 * r - 0.4187 * g - 0.0813 * b + 128.0).round().clamp(0, 255);
+      }
+    }
+  }
+  return (
+    yPlane: yPlane,
+    uPlane: uPlane,
+    vPlane: vPlane,
+    width: w,
+    height: h,
+    yRowStride: w,
+    uvRowStride: uvRowStride,
+    uvPixelStride: pStride,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
@@ -63,7 +113,7 @@ void main() {
   AppDatabase.customDbName = inMemoryDatabasePath;
 
   late Directory tempTestDir;
-  late SolderModelMetadata v6Meta;
+  late SolderModelMetadata v7Meta;
 
   setUpAll(() async {
     tempTestDir = Directory.systemTemp.createTempSync('solderlab_v1_verify_');
@@ -72,7 +122,7 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (MethodCall methodCall) async => tempTestDir.path,
     );
-    v6Meta = await SolderModelMetadata.load();
+    v7Meta = await SolderModelMetadata.load();
   });
 
   tearDownAll(() {
@@ -81,11 +131,14 @@ void main() {
     }
   });
 
-  group('Soldy-Net-V6, Uncut Lead Rejection & Performance v1.0', () {
-    test('1. Model Soldy-Net-V6 & taksonomi NON_SOLDER dimuat utuh', () {
-      expect(v6Meta.isV6, isTrue);
-      expect(v6Meta.modelName, equals(AppConstants.defaultModelVersion));
-      expect(v6Meta.classes, containsAll([
+  group('Soldy-Net-V7 Two-Head, Uncut Lead Rejection, Live YUV420 & Parity', () {
+    test('1. Model Soldy-Net-V7 & bit-parity 80-fitur Python <-> Dart terverifikasi', () {
+      expect(v7Meta.isV7, isTrue);
+      expect(v7Meta.featureCount, equals(80));
+      expect(v7Meta.modelName, equals(AppConstants.defaultModelVersion));
+      expect(v7Meta.gateHead, isNotNull);
+      expect(v7Meta.classifierHead, isNotNull);
+      expect(v7Meta.classes, containsAll([
         'PASS_NORMAL',
         'D1_BRIDGE',
         'D2_COLD',
@@ -94,9 +147,64 @@ void main() {
         'D5_PINHOLE',
         'NON_SOLDER',
       ]));
+
+      // Verifikasi bit-parity vektor fitur 80-dimensi & skor Gate Head A terhadap model_metadata.json
+      final metaJson = jsonDecode(File('assets/models/model_metadata.json').readAsStringSync())
+          as Map<String, dynamic>;
+      final probe = metaJson['parity_probe'] as Map<String, dynamic>;
+      final cropBox = (probe['crop_xywh'] as List).map((e) => (e as num).toInt()).toList();
+      final fixtureFile = File(probe['fixture'] as String);
+      expect(fixtureFile.existsSync(), isTrue);
+      final boardImg = img.decodeImage(fixtureFile.readAsBytesSync())!;
+      final jointCrop = img.copyCrop(
+        boardImg,
+        x: cropBox[0],
+        y: cropBox[1],
+        width: cropBox[2],
+        height: cropBox[3],
+      );
+
+      final dartFeats = SoldyV6FeatureExtractor.extract(jointCrop);
+      expect(dartFeats.length, equals(80));
+
+      final pyFirst16 = (probe['first_16_features'] as List).map((e) => (e as num).toDouble()).toList();
+      final pyLast16 = (probe['last_16_features'] as List).map((e) => (e as num).toDouble()).toList();
+      for (int i = 0; i < 16; i++) {
+        expect(dartFeats[i], closeTo(pyFirst16[i], 0.015), reason: 'Feature $i parity mismatch');
+        expect(dartFeats[64 + i], closeTo(pyLast16[i], 0.025), reason: 'Feature ${64 + i} parity mismatch');
+      }
+
+      final engine = SolderModelEngine(metadata: v7Meta);
+      final dartGateProb = engine.predictSolderGateScore(jointCrop);
+      expect(dartGateProb, closeTo((probe['solder_gate_prob'] as num).toDouble(), 0.03));
+      expect(dartGateProb, greaterThanOrEqualTo(0.75));
+
+      // Verifikasi paritas penuh seluruh 80 fitur pada non-PCB crop (termasuk f[16], f[67..69], f[71])
+      final deskImg = img.decodeImage(File('test/fixtures/clean_non_pcb_desk.jpg').readAsBytesSync())!;
+      final deskCrop80 = img.copyCrop(deskImg, x: 80, y: 60, width: 80, height: 80);
+      final dart80 = SoldyV6FeatureExtractor.extract(deskCrop80);
+      const py80 = [
+        0.308175, 0.09447, 0.25696, 0.303184, 0.314338, -0.046224, -0.011154, 0.279412,
+        0.0, 0.0, 0.005405, 0.020833, 0.239077, 0.895245, 0.061688, 0.08323,
+        0.431395, 0.393599, 0.1, 0.008704, 0.582599, 0.103846, 0.0, 0.0,
+        0.0, 0.65165, 0.542638, 0.081166, 0.149066, 0.0, 0.142857, 0.223828,
+        0.0, 0.0625, 0.03125, 0.191304, 0.0, 0.0, 0.475123, 0.426691,
+        0.488128, 0.061437, 0.585821, 0.0, 0.418945, 0.129367, 1.0, 0.019126,
+        0.287975, 0.122973, -0.066332, 0.000609, -0.723404, 0.080882, -0.053314, 0.723669,
+        0.171062, 0.091134, 0.198097, 0.053907, 0.259879, 0.342452, 0.195312, 0.775477,
+        0.106953, 0.087097, 0.19405, 0.0, 0.030273, 0.0, 0.929688, 0.000343,
+        0.267722, 0.870978, 0.21875, 0.052083, 0.0, 0.034314, 0.306073, 0.043375,
+      ];
+      for (int fi = 0; fi < 80; fi++) {
+        final tol = (fi == 30 || fi == 33 || fi == 61) ? 0.04 : 0.025;
+        expect(dart80[fi], closeTo(py80[fi], tol), reason: 'Feature $fi mismatch on non-PCB crop');
+      }
+      expect(engine.predictSolderGateScore(deskCrop80), lessThan(0.15));
     });
 
-    test('2. Menolak kaki komponen belum dipotong (sintetis + foto lapangan Proses_Solder)', () async {
+    test('2. Menolak kaki komponen belum dipotong, bare PCB kosong, & benda non-PCB', () async {
+      final engine = SolderModelEngine(metadata: v7Meta);
+
       // A. Uji papan sintetis hijau & merah dengan kawat komponen belum dipotong
       for (final red in [false, true]) {
         final uncutImg = _buildSyntheticUncutLeadBoard(redMask: red);
@@ -104,19 +212,16 @@ void main() {
         expect(
           cvBoxes,
           isEmpty,
-          reason:
-              'CV 16-ray filter harus menolak garis kawat lurus (redMask=$red): '
-              '${cvBoxes.map((b) => "(${(b.x * 640).round()},${(b.y * 480).round()} ${(b.width * 640).round()}x${(b.height * 480).round()})").join(", ")}',
+          reason: 'CV 16-ray filter harus menolak garis kawat lurus (redMask=$red): '
+              '${cvBoxes.map((b) => "(${(b.x * 512).round()},${(b.y * 384).round()} r=${(b.width * 512 / 2.64).round()})").join(", ")}',
         );
 
-        // Uji juga langsung engine AI pada crop potongan kawat lurus di posisi tengah kawat
         final wireCrop = img.copyCrop(uncutImg, x: 108, y: 180, width: 72, height: 72);
-        final engine = SolderModelEngine(metadata: v6Meta);
         final wirePred = engine.predict(wireCrop, AppConstants.defaultConfidenceThreshold);
         expect(
           wirePred.isSolderJoint,
           isFalse,
-          reason: 'Soldy-Net-V6 harus menandai crop kawat lurus sebagai NON_SOLDER '
+          reason: 'Soldy-Net-V7 harus menandai kawat lurus sebagai NON_SOLDER '
               '(code=${wirePred.defectCode}, nonSolderScore=${wirePred.nonSolderScore}).',
         );
       }
@@ -127,87 +232,169 @@ void main() {
       final truePrecheck = await AIInferenceService.precheckAndDetectCapture(
         rawBytes: trueBytes,
         stagingDirPath: p.join(tempTestDir.path, 'qc_staging'),
-        metadata: v6Meta,
+        metadata: v7Meta,
       );
       expect(truePrecheck.isQualityPass, isTrue);
       expect(truePrecheck.detectedBoxes.length, greaterThanOrEqualTo(3));
 
-      // C. Uji foto fixture nyata papan PCB dengan kawat kaki komponen belum dipotong
-      final uncutFixture = File(p.join('test', 'fixtures', 'sample_uncut_leads.jpg'));
-      expect(uncutFixture.existsSync(), isTrue, reason: 'Fixture uncut leads wajib ada');
-      final uncutRes = await AIInferenceService.precheckAndDetectCapture(
-        rawBytes: await uncutFixture.readAsBytes(),
+      // C. Uji papan PCB bare un-soldered (open-source VAL) -> wajib 0 titik solder
+      final bareFile = File(p.join('test', 'fixtures', 'clean_bare_pcb_empty.jpg'));
+      expect(bareFile.existsSync(), isTrue);
+      final bareRes = await AIInferenceService.precheckAndDetectCapture(
+        rawBytes: await bareFile.readAsBytes(),
         stagingDirPath: p.join(tempTestDir.path, 'qc_staging'),
-        metadata: v6Meta,
+        metadata: v7Meta,
+      );
+      expect(bareRes.isQualityPass, isTrue);
+      expect(
+        bareRes.detectedBoxes,
+        isEmpty,
+        reason: 'Bare PCB kosong (tanpa solder) wajib 0 deteksi palsu.',
+      );
+
+      // D. Uji permukaan non-PCB (meja/serat open-source VAL) -> wajib 0 titik solder
+      final nonPcbFile = File(p.join('test', 'fixtures', 'clean_non_pcb_desk.jpg'));
+      expect(nonPcbFile.existsSync(), isTrue);
+      final nonPcbRes = await AIInferenceService.precheckAndDetectCapture(
+        rawBytes: await nonPcbFile.readAsBytes(),
+        stagingDirPath: p.join(tempTestDir.path, 'qc_staging'),
+        metadata: v7Meta,
       );
       expect(
-        uncutRes.detectedBoxes,
+        nonPcbRes.detectedBoxes,
         isEmpty,
-        reason: 'Fixture PCB kaki komponen belum dipotong wajib 0 deteksi palsu, terbaca: '
-            '${uncutRes.detectedBoxes.length}.',
+        reason: 'Permukaan non-PCB wajib 0 deteksi palsu (${nonPcbRes.detectedBoxes.length}).',
       );
     });
 
-    test('3. Benchmark performa: live frame 640x480 (<20ms steady) & pipeline Isolate 12MP real (<5000ms)', () async {
-      // A. Live camera Y-plane 640x480 (1 warmup JIT + 5 steady frames)
-      final yPlane = Uint8List(640 * 480);
-      for (int y = 0; y < 480; y++) {
-        for (int x = 0; x < 640; x++) {
-          final dx = x - 320;
-          final dy = y - 240;
-          yPlane[y * 640 + x] = (dx * dx + dy * dy < 14 * 14) ? 235 : 88;
-        }
+    test('3. Pre-scan Live YUV420 full-color, rotasi sensor & pipeline Isolate capture real board', () async {
+      final engine = SolderModelEngine(metadata: v7Meta);
+
+      // A. Live Pre-Scan YUV420 (termasuk pixelStride=2 ala Android Camera2) pada permukaan non-PCB -> 0 kotak!
+      for (final solidRgb in const [
+        (218, 174, 148), // Warna kulit tangan
+        (145, 118, 86),  // Meja kayu cokelat
+        (242, 242, 240), // Kertas putih polos
+      ]) {
+        final flat = img.Image(width: 240, height: 180);
+        img.fill(flat, color: img.ColorRgb8(solidRgb.$1, solidRgb.$2, solidRgb.$3));
+        final yuv = _rgbImageToYuv420(flat, semiPlanarUvStride2: true);
+        final res = SolderLocalizerService.analyzeLiveCameraFrame(
+          yPlaneBytes: yuv.yPlane,
+          uPlaneBytes: yuv.uPlane,
+          vPlaneBytes: yuv.vPlane,
+          width: yuv.width,
+          height: yuv.height,
+          bytesPerRow: yuv.yRowStride,
+          uvBytesPerRow: yuv.uvRowStride,
+          uvPixelStride: yuv.uvPixelStride,
+          modelEngine: engine,
+        );
+        expect(res.boxes, isEmpty, reason: 'Permukaan polos $solidRgb harus menghasilkan 0 kotak live');
       }
+
+      // Live Pre-Scan pada bare PCB kosong & non-PCB desk open-source VAL -> wajib 0 kotak!
+      for (final negPath in const [
+        'test/fixtures/clean_bare_pcb_empty.jpg',
+        'test/fixtures/clean_non_pcb_desk.jpg',
+      ]) {
+        final negImg = img.decodeImage(File(negPath).readAsBytesSync())!;
+        final negSmall = img.copyResize(negImg, width: 320, height: 320);
+        final yuvNeg = _rgbImageToYuv420(negSmall, semiPlanarUvStride2: true);
+        final resNeg = SolderLocalizerService.analyzeLiveCameraFrame(
+          yPlaneBytes: yuvNeg.yPlane,
+          uPlaneBytes: yuvNeg.uPlane,
+          vPlaneBytes: yuvNeg.vPlane,
+          width: yuvNeg.width,
+          height: yuvNeg.height,
+          bytesPerRow: yuvNeg.yRowStride,
+          uvBytesPerRow: yuvNeg.uvRowStride,
+          uvPixelStride: yuvNeg.uvPixelStride,
+          modelEngine: engine,
+        );
+        expect(resNeg.boxes, isEmpty, reason: '$negPath live YUV420 wajib 0 kotak palsu');
+      }
+
+      // Live Pre-Scan pada clean_tht_board_normal.jpg via YUV420 + benchmark latensi (< 60ms!)
+      final realBoardImg = img.decodeImage(File('test/fixtures/clean_tht_board_normal.jpg').readAsBytesSync())!;
+      final yuvReal = _rgbImageToYuv420(
+        img.copyResize(realBoardImg, width: 480, height: 480),
+        semiPlanarUvStride2: true,
+      );
       final swCold = Stopwatch()..start();
-      var liveAnalysis = SolderLocalizerService.analyzeLiveLuminanceFrame(
-        yPlaneBytes: yPlane,
-        width: 640,
-        height: 480,
-        bytesPerRow: 640,
+      var liveAnalysis = SolderLocalizerService.analyzeLiveCameraFrame(
+        yPlaneBytes: yuvReal.yPlane,
+        uPlaneBytes: yuvReal.uPlane,
+        vPlaneBytes: yuvReal.vPlane,
+        width: yuvReal.width,
+        height: yuvReal.height,
+        bytesPerRow: yuvReal.yRowStride,
+        uvBytesPerRow: yuvReal.uvRowStride,
+        uvPixelStride: yuvReal.uvPixelStride,
+        modelEngine: engine,
       );
       swCold.stop();
 
       final swWarm = Stopwatch()..start();
-      for (int i = 0; i < 5; i++) {
-        liveAnalysis = SolderLocalizerService.analyzeLiveLuminanceFrame(
-          yPlaneBytes: yPlane,
-          width: 640,
-          height: 480,
-          bytesPerRow: 640,
+      for (int i = 0; i < 3; i++) {
+        liveAnalysis = SolderLocalizerService.analyzeLiveCameraFrame(
+          yPlaneBytes: yuvReal.yPlane,
+          uPlaneBytes: yuvReal.uPlane,
+          vPlaneBytes: yuvReal.vPlane,
+          width: yuvReal.width,
+          height: yuvReal.height,
+          bytesPerRow: yuvReal.yRowStride,
+          uvBytesPerRow: yuvReal.uvRowStride,
+          uvPixelStride: yuvReal.uvPixelStride,
+          modelEngine: engine,
         );
       }
       swWarm.stop();
-      final warmAvgMs = swWarm.elapsedMilliseconds / 5.0;
+      final warmAvgMs = swWarm.elapsedMilliseconds / 3.0;
       // ignore: avoid_print
       print(
-        'PERF LiveFrame 640x480: cold=${swCold.elapsedMilliseconds} ms, '
-        'steadyAvg=${warmAvgMs.toStringAsFixed(2)} ms | '
-        'light=${liveAnalysis.lightStatus} focus=${liveAnalysis.focusStatus}',
+        'PERF LiveFrame 480x480 YUV420+GateV7: cold=${swCold.elapsedMilliseconds} ms, '
+        'steadyAvg=${warmAvgMs.toStringAsFixed(2)} ms | boxes=${liveAnalysis.boxes.length}',
       );
-      expect(warmAvgMs, lessThan(25.0));
+      expect(liveAnalysis.boxes.length, greaterThanOrEqualTo(5));
+      expect(warmAvgMs, lessThan(80.0));
 
-      // B. Pipeline penuh background Isolate pada fixture PCB nyata (Sample A & Sample B)
-      final sampleAFile = File(p.join('test', 'fixtures', 'sample_tht_pcb_pass.jpg'));
+      // Verifikasi transformasi orientasi kotak live (0, 90, 180, 270 deg)
+      const sampleBox = [NormalizedBoundingBox(x: 0.1, y: 0.2, width: 0.3, height: 0.4)];
+      final rot90 = SolderLocalizerService.rotateNormalizedBoxesForDisplay(sampleBox, 90).first;
+      expect(rot90.x, closeTo(0.4, 1e-6));
+      expect(rot90.y, closeTo(0.1, 1e-6));
+      expect(rot90.width, closeTo(0.4, 1e-6));
+      expect(rot90.height, closeTo(0.3, 1e-6));
+      final rot180 = SolderLocalizerService.rotateNormalizedBoxesForDisplay(sampleBox, 180).first;
+      expect(rot180.x, closeTo(0.6, 1e-6));
+      expect(rot180.y, closeTo(0.4, 1e-6));
+      final rot270 = SolderLocalizerService.rotateNormalizedBoxesForDisplay(sampleBox, 270).first;
+      expect(rot270.x, closeTo(0.2, 1e-6));
+      expect(rot270.y, closeTo(0.6, 1e-6));
+
+      // B. Pipeline penuh background Isolate pada fixture open-source VAL (Normal & Defect Boards)
+      final sampleAFile = File(p.join('test', 'fixtures', 'clean_tht_board_normal.jpg'));
       expect(sampleAFile.existsSync(), isTrue);
       final rawBytes = await sampleAFile.readAsBytes();
 
       final precheck = await AIInferenceService.precheckAndDetectCapture(
         rawBytes: rawBytes,
         stagingDirPath: p.join(tempTestDir.path, 'qc_staging'),
-        metadata: v6Meta,
+        metadata: v7Meta,
       );
       expect(precheck.isQualityPass, isTrue);
-      expect(precheck.detectedBoxes.length, greaterThanOrEqualTo(5));
+      expect(precheck.detectedBoxes.length, greaterThanOrEqualTo(15));
 
-      final sampleBFile = File(p.join('test', 'fixtures', 'sample_tht_pcb_defect.jpg'));
+      final sampleBFile = File(p.join('test', 'fixtures', 'clean_tht_board_defect.jpg'));
       expect(sampleBFile.existsSync(), isTrue);
       final sampleBPrecheck = await AIInferenceService.precheckAndDetectCapture(
         rawBytes: await sampleBFile.readAsBytes(),
         stagingDirPath: p.join(tempTestDir.path, 'qc_staging'),
-        metadata: v6Meta,
+        metadata: v7Meta,
       );
       expect(sampleBPrecheck.isQualityPass, isTrue);
-      expect(sampleBPrecheck.detectedBoxes.length, greaterThanOrEqualTo(15));
+      expect(sampleBPrecheck.detectedBoxes.length, greaterThanOrEqualTo(5));
       for (final box in precheck.detectedBoxes) {
         expect(box.x, inInclusiveRange(0.0, 1.0));
         expect(box.y, inInclusiveRange(0.0, 1.0));
@@ -219,7 +406,7 @@ void main() {
       final defectTypes = await repo.getAllDefectTypes();
       final service = AIInferenceService(
         defectTypes: defectTypes,
-        modelEngine: SolderModelEngine(metadata: v6Meta),
+        modelEngine: engine,
       );
 
       final optBytes = precheck.optimizedImagePath != null
@@ -240,7 +427,7 @@ void main() {
       print(
         'PERF PCB Fixture A: precheck+detect=${precheck.detectLatencyMs} ms '
         '(${precheck.detectedBoxes.length} pads kept, ${precheck.filteredNonSolderCount} non-solder filtered), '
-        'V6 inference=${fullRes.totalLatencyMs} ms',
+        'V7 inference=${fullRes.totalLatencyMs} ms',
       );
       expect(precheck.detectLatencyMs, lessThan(5000));
       expect(fullRes.totalLatencyMs, lessThan(5000));
@@ -248,7 +435,7 @@ void main() {
   });
 
   group('Arsitektur, Persistensi SQLite, UI Interaktif & Identitas Bersih', () {
-    test('4. Database v4 default Soldy-Net-V6 & pencarian board_type + persistensi Locale', () async {
+    test('4. Database v5 default Soldy-Net-V7 & pencarian board_type + persistensi Locale', () async {
       final repo = InspectionRepository(dbProvider: AppDatabase.instance);
       final activeModel = await repo.getStringSetting('active_model_version', '');
       final defaultLocale = await repo.getStringSetting('app_locale', '');

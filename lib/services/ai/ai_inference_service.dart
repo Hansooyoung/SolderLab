@@ -57,7 +57,7 @@ class MultiSolderInferenceResult {
   });
 }
 
-/// Service AI Inferensi Solder (`Soldy-Net-V6` + Background Isolate Execution)
+/// Service AI Inferensi Solder (`Soldy-Net-V7` + Background Isolate Execution)
 class AIInferenceService {
   final List<DefectTypeModel> defectTypes;
   final SolderModelEngine modelEngine;
@@ -118,15 +118,27 @@ class AIInferenceService {
       final keptBoxes = <NormalizedBoundingBox>[];
       int filtered = 0;
 
-      if (metadata != null && metadata.isV6 && rawBoxes.isNotEmpty) {
+      if (metadata != null && (metadata.isV7 || metadata.isV6) && rawBoxes.isNotEmpty) {
         final engine = SolderModelEngine(metadata: metadata);
+        final double gateThr = metadata.gateHead?.threshold ?? 0.52;
+        final List<(double, NormalizedBoundingBox)> scoredKept = [];
         for (final box in rawBoxes) {
           final crop = _cropWithContext(working, box, padRatio: 1.0);
-          final pred = engine.predict(crop, 0.45);
-          if (!pred.isSolderJoint) {
+          final solderScore = engine.predictSolderGateScore(crop);
+          if (solderScore < gateThr) {
             filtered++;
           } else {
-            keptBoxes.add(box);
+            scoredKept.add((solderScore, box));
+          }
+        }
+        // Hilangkan duplikat overlap tinggi agar tiap titik solder muncul 1 box presisi
+        scoredKept.sort((a, b) => b.$1.compareTo(a.$1));
+        for (final item in scoredKept) {
+          final dup = keptBoxes.any((prev) => prev.calculateIoU(item.$2) > 0.42);
+          if (!dup) {
+            keptBoxes.add(item.$2);
+          } else {
+            filtered++;
           }
         }
       } else {

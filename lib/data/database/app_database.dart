@@ -81,6 +81,29 @@ class AppDatabase {
         developer.log('Migrasi DB v3->v4 dilewati: $e', name: 'AppDatabase', stackTrace: st);
       }
     }
+    if (oldVersion < 5) {
+      try {
+        await db.execute(
+          "UPDATE app_settings SET setting_value = 'Soldy-Net-V7' WHERE setting_key = 'active_model_version'",
+        );
+        await db.execute('UPDATE model_information SET is_active = 0');
+        await db.insert(
+          'model_information',
+          {
+            'model_name': 'Soldy-Net-V7',
+            'version': 'Soldy-Net-V7',
+            'model_path': 'assets/models/soldy_v7_model.json',
+            'input_dimensions': '32x32x3 (80 fitur Two-Head Soldy AI V7)',
+            'training_date': '2026-11-30',
+            'model_checksum': 'soldy-v7-twohead-mlp-extratrees',
+            'is_active': 1,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      } catch (e, st) {
+        developer.log('Migrasi DB v4->v5 dilewati: $e', name: 'AppDatabase', stackTrace: st);
+      }
+    }
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -232,12 +255,12 @@ class AppDatabase {
     // Seed Data Model Info
     await db.insert('model_information', {
       'id': 1,
-      'model_name': 'Soldy-Net-V6',
-      'version': 'Soldy-Net-V6',
-      'model_path': 'assets/models/soldy_v6_model.json',
-      'input_dimensions': '32x32x3 (48 fitur Soldy AI V6)',
-      'training_date': '2026-11-25',
-      'model_checksum': 'soldy-v6-mlp-extratrees',
+      'model_name': 'Soldy-Net-V7',
+      'version': 'Soldy-Net-V7',
+      'model_path': 'assets/models/soldy_v7_model.json',
+      'input_dimensions': '32x32x3 (80 fitur Two-Head Soldy AI V7)',
+      'training_date': '2026-11-30',
+      'model_checksum': 'soldy-v7-twohead-mlp-extratrees',
       'is_active': 1,
     });
 
@@ -245,7 +268,7 @@ class AppDatabase {
     await db.insert('app_settings', {'setting_key': 'confidence_threshold', 'setting_value': '0.50'});
     await db.insert('app_settings', {'setting_key': 'blur_threshold', 'setting_value': '20.0'});
     await db.insert('app_settings', {'setting_key': 'detection_mode', 'setting_value': 'MULTI_JOINT'});
-    await db.insert('app_settings', {'setting_key': 'active_model_version', 'setting_value': 'Soldy-Net-V6'});
+    await db.insert('app_settings', {'setting_key': 'active_model_version', 'setting_value': 'Soldy-Net-V7'});
     await db.insert('app_settings', {'setting_key': 'operator_name', 'setting_value': 'Teknisi QC'});
     await db.insert('app_settings', {'setting_key': 'app_locale', 'setting_value': 'id'});
   }

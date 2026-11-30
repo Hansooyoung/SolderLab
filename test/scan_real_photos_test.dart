@@ -36,18 +36,21 @@ void main() {
         modelEngine: SolderModelEngine(metadata: metadata),
       );
 
-      final List<Map<String, String>> photoTestCases = [
+      final List<Map<String, dynamic>> photoTestCases = [
         {
-          'id': 'PCB-FIXTURE-01 (THT Standard Board)',
-          'path': 'test/fixtures/sample_tht_pcb_pass.jpg',
+          'id': 'PCB-VAL-01 (Zhouyongbing Normal THT Board)',
+          'path': 'test/fixtures/clean_tht_board_normal.jpg',
+          'syntheticBlur': false,
         },
         {
-          'id': 'PCB-FIXTURE-02 (THT Multi-Joint Board)',
-          'path': 'test/fixtures/sample_tht_pcb_defect.jpg',
+          'id': 'PCB-VAL-02 (Zhouyongbing Multi-Defect Board)',
+          'path': 'test/fixtures/clean_tht_board_defect.jpg',
+          'syntheticBlur': false,
         },
         {
-          'id': 'PCB-FIXTURE-03 (Optical Blur Gate Test)',
-          'path': 'test/fixtures/sample_blur_pcb.jpg',
+          'id': 'OPTICAL-BLUR-SYNTH (Synthetic Optical Blur Gate Test)',
+          'path': 'test/fixtures/clean_tht_board_normal.jpg',
+          'syntheticBlur': true,
         },
       ];
 
@@ -55,14 +58,20 @@ void main() {
       int grandTotalJoints = 0;
 
       for (final testCase in photoTestCases) {
-        final name = testCase['id']!;
-        final filePath = testCase['path']!;
+        final name = testCase['id'] as String;
+        final filePath = testCase['path'] as String;
+        final isSyntheticBlur = testCase['syntheticBlur'] as bool;
         final file = File(filePath);
         expect(file.existsSync(), isTrue, reason: 'Berkas foto $filePath harus ada');
 
-        final bytes = file.readAsBytesSync();
-        final decoded = img.decodeImage(bytes);
+        var rawBytes = file.readAsBytesSync();
+        var decoded = img.decodeImage(rawBytes);
         expect(decoded, isNotNull);
+
+        if (isSyntheticBlur) {
+          decoded = img.gaussianBlur(decoded!, radius: 14);
+          rawBytes = Uint8List.fromList(img.encodeJpg(decoded, quality: 90));
+        }
 
         final quality = ImageQualityChecker.evaluateImage(decoded!);
         final detectedBoxes = SolderLocalizerService.detectSolderJoints(decoded);
@@ -73,7 +82,7 @@ void main() {
         );
 
         final inferenceResult = await aiService.processMultiJointInspection(
-          rawImageBytes: bytes,
+          rawImageBytes: rawBytes,
           jointBoxes: detectedBoxes,
           boardType: AppConstants.boardGeneralPcb,
         );
