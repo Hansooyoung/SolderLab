@@ -67,7 +67,7 @@
 │   └── models/             # Soldy-Net-V7 model weights, metadata, labels.txt
 ├── test/                   # Unit, widget, screenshot, isolate perf & PCB fixture tests
 ├── ai_training/            # Python feature extractor, dataset builder & training scripts
-└── design/                 # qc_solder_ui.figcraft UI/UX artboard source
+└── design/                 # solderlab_ui.figcraft UI/UX artboard source
 ```
 
 ---
