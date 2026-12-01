@@ -9,6 +9,9 @@ class ImageQualityResult {
   final String status; // 'OPTIMAL', 'BLUR', 'TOO_DARK', 'TOO_BRIGHT'
   final String message;
 
+  /// Machine-readable status code: 'OPTIMAL', 'TOO_DARK', 'TOO_BRIGHT', 'BLURRY'
+  String get statusCode => status == 'BLUR' ? 'BLURRY' : status;
+
   const ImageQualityResult({
     required this.isAcceptable,
     required this.blurScore,
@@ -26,17 +29,23 @@ class ImageQualityChecker {
     double blurThreshold = 20.0,
     double minBrightness = 40.0,
     double maxBrightness = 225.0,
+    String locale = 'en',
   }) {
-    // 1. Hitung Luminansi Rata-rata (Kecerahan)
+    final bool isId = locale == 'id';
+
+    // 1. Hitung Luminansi Rata-rata (Kecerahan) dengan step 2D proporsional (~10.000 sampel)
     double totalLuminance = 0;
-    final int sampleStep = max(1, (image.width * image.height) ~/ 10000); // sampling untuk kecepatan
+    final int sampleStep = max(1, sqrt((image.width * image.height) / 10000).floor());
     int samplesCount = 0;
 
     for (int y = 0; y < image.height; y += sampleStep) {
       for (int x = 0; x < image.width; x += sampleStep) {
         final pixel = image.getPixel(x, y);
-        // Standard Rec. 709 luma: Y = 0.2126 R + 0.7152 G + 0.0722 B
-        final luma = 0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b;
+        // Standard Rec. 709 luma using package:image normalized [0..1] channels scaled to [0..255]
+        final r = pixel.rNormalized * 255.0;
+        final g = pixel.gNormalized * 255.0;
+        final b = pixel.bNormalized * 255.0;
+        final luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         totalLuminance += luma;
         samplesCount++;
       }
@@ -51,7 +60,9 @@ class ImageQualityChecker {
         blurScore: 0,
         brightnessScore: meanBrightness,
         status: 'TOO_DARK',
-        message: 'Pencahayaan terlalu gelap (${meanBrightness.toStringAsFixed(1)} < $minBrightness). Aktifkan lampu/flash.',
+        message: isId
+            ? 'Pencahayaan terlalu gelap (${meanBrightness.toStringAsFixed(1)} < $minBrightness). Aktifkan lampu/flash.'
+            : 'Lighting is too dark (${meanBrightness.toStringAsFixed(1)} < $minBrightness). Turn on the flash or bench light.',
       );
     }
 
@@ -61,7 +72,9 @@ class ImageQualityChecker {
         blurScore: 0,
         brightnessScore: meanBrightness,
         status: 'TOO_BRIGHT',
-        message: 'Silau berlebih pada timah (${meanBrightness.toStringAsFixed(1)} > $maxBrightness). Kurangi pantulan lampu langsung.',
+        message: isId
+            ? 'Silau berlebih pada timah (${meanBrightness.toStringAsFixed(1)} > $maxBrightness). Kurangi pantulan lampu langsung.'
+            : 'Excessive glare on solder (${meanBrightness.toStringAsFixed(1)} > $maxBrightness). Reduce direct light reflection.',
       );
     }
 
@@ -74,7 +87,9 @@ class ImageQualityChecker {
         blurScore: sharpnessScore,
         brightnessScore: meanBrightness,
         status: 'BLUR',
-        message: 'Foto buram / tidak fokus (${sharpnessScore.toStringAsFixed(1)} < $blurThreshold). Tahan posisi kamera dengan stabil.',
+        message: isId
+            ? 'Foto buram / tidak fokus (${sharpnessScore.toStringAsFixed(1)} < $blurThreshold). Tahan posisi kamera dengan stabil.'
+            : 'Photo is blurry / out of focus (${sharpnessScore.toStringAsFixed(1)} < $blurThreshold). Hold the camera steady.',
       );
     }
 
@@ -83,7 +98,9 @@ class ImageQualityChecker {
       blurScore: sharpnessScore,
       brightnessScore: meanBrightness,
       status: 'OPTIMAL',
-      message: 'Kualitas citra optimal untuk analisis solder.',
+      message: isId
+          ? 'Kualitas citra optimal untuk analisis solder.'
+          : 'Image quality is optimal for solder analysis.',
     );
   }
 

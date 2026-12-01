@@ -13,6 +13,7 @@ class SoldyCoachBanner extends StatefulWidget {
   final VoidCallback? onActionTap;
   final Color? backgroundColor;
   final Color? borderColor;
+  final String locale;
 
   const SoldyCoachBanner({
     super.key,
@@ -23,6 +24,7 @@ class SoldyCoachBanner extends StatefulWidget {
     this.onActionTap,
     this.backgroundColor,
     this.borderColor,
+    this.locale = 'en',
   });
 
   @override
@@ -65,8 +67,13 @@ class _SoldyCoachBannerState extends State<SoldyCoachBanner> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isId = widget.locale == 'id';
     final safeMsgs = widget.messages.isEmpty
-        ? const ['Soldy AI siap membantu pemeriksaan solder Anda.']
+        ? [
+            isId
+                ? 'Soldy AI siap membantu pemeriksaan solder Anda.'
+                : 'Soldy AI is ready to assist your solder inspection.',
+          ]
         : widget.messages;
     final currentMsg = safeMsgs[_msgIndex % safeMsgs.length];
     final hasMultiple = safeMsgs.length > 1;
@@ -150,7 +157,7 @@ class _SoldyCoachBannerState extends State<SoldyCoachBanner> {
                             ),
                             if (hasMultiple)
                               Text(
-                                'Ketuk tip (${(_msgIndex % safeMsgs.length) + 1}/${safeMsgs.length})',
+                                '${widget.locale == 'id' ? 'Ketuk tip' : 'Tap tip'} (${(_msgIndex % safeMsgs.length) + 1}/${safeMsgs.length})',
                                 style: const TextStyle(
                                   fontSize: 9.5,
                                   fontWeight: FontWeight.w700,

@@ -1,25 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/animations/anim_kit.dart';
+import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../widgets/app_logo.dart';
 import 'dashboard_screen.dart';
-import 'ipc_standard_screen.dart';
-import 'statistics_screen.dart';
 import 'history_screen.dart';
-import 'workstation_setup_screen.dart';
+import 'ipc_standard_screen.dart';
 import 'settings_screen.dart';
-import '../../core/animations/anim_kit.dart';
+import 'statistics_screen.dart';
+import 'workstation_setup_screen.dart';
 
 /// MainNavigationScaffold: Kerangka Navigasi Utama SolderLab
 /// Menampilkan Floating Capsule Dock (#52738D) dengan 5 Navigasi Intuitif
-class MainNavigationScaffold extends StatefulWidget {
+class MainNavigationScaffold extends ConsumerStatefulWidget {
   final int initialIndex;
   const MainNavigationScaffold({super.key, this.initialIndex = 0});
 
   @override
-  State<MainNavigationScaffold> createState() => _MainNavigationScaffoldState();
+  ConsumerState<MainNavigationScaffold> createState() => _MainNavigationScaffoldState();
 }
 
-class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
+class _MainNavigationScaffoldState extends ConsumerState<MainNavigationScaffold> {
   late int _currentIndex;
 
   final List<Widget> _tabs = const [
@@ -50,16 +52,23 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
       appBar: AppBar(
         backgroundColor: AppTheme.warmEggshell,
         elevation: 0,
         titleSpacing: 20,
-        title: const AppLogo(size: 32, showText: true, fontSize: 17),
+        title: AppLogo(
+          size: 32,
+          showText: true,
+          fontSize: 17,
+          subtitle: ref.tr('logoSubtitle'),
+        ),
         actions: [
           IconButton(
-            tooltip: 'Pengaturan',
+            tooltip: ref.tr('settingsTooltip'),
             icon: Container(
               padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
@@ -99,11 +108,11 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
             ),
           ),
 
-          // Floating Capsule Dock Pinned di Bagian Bawah
+          // Floating Capsule Dock Pinned di Bagian Bawah dengan Safe Inset
           Positioned(
             left: 20,
             right: 20,
-            bottom: 20,
+            bottom: 14 + bottomInset,
             child: _buildFloatingCapsuleDock(),
           ),
         ],
@@ -129,23 +138,23 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // 1. Beranda
+          // 1. Home
           _buildDockItem(
             icon: Icons.home_rounded,
-            label: 'Beranda',
+            label: ref.tr('navHome'),
             isSelected: _currentIndex == 0,
             onTap: () => _onTabSelected(0),
           ),
 
-          // 2. Kamus Standar Solder
+          // 2. Guide
           _buildDockItem(
             icon: Icons.menu_book_rounded,
-            label: 'Kamus',
+            label: ref.tr('navGuide'),
             isSelected: _currentIndex == 1,
             onTap: () => _onTabSelected(1),
           ),
 
-          // 3. Tombol Kamera Tengah (denyut lembut + umpan balik sentuh)
+          // 3. Camera Center CTA
           PressableScale(
             onTap: _openCameraFlow,
             pressedScale: 0.9,
@@ -174,18 +183,18 @@ class _MainNavigationScaffoldState extends State<MainNavigationScaffold> {
             ),
           ),
 
-          // 4. Statistik Mutu
+          // 4. Stats
           _buildDockItem(
             icon: Icons.bar_chart_rounded,
-            label: 'Statistik',
+            label: ref.tr('navStats'),
             isSelected: _currentIndex == 2,
             onTap: () => _onTabSelected(2),
           ),
 
-          // 5. Riwayat Inspeksi
+          // 5. History
           _buildDockItem(
             icon: Icons.history_rounded,
-            label: 'Riwayat',
+            label: ref.tr('navHistory'),
             isSelected: _currentIndex == 3,
             onTap: () => _onTabSelected(3),
           ),

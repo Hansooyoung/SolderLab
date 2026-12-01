@@ -4,15 +4,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:qc_solder/core/constants/app_constants.dart';
-import 'package:qc_solder/core/utils/bounding_box.dart';
-import 'package:qc_solder/data/database/app_database.dart';
-import 'package:qc_solder/data/models/defect_type_model.dart';
-import 'package:qc_solder/data/models/inspection_joint_model.dart';
-import 'package:qc_solder/data/models/inspection_model.dart';
-import 'package:qc_solder/presentation/screens/inspection_result_screen.dart';
-import 'package:qc_solder/presentation/screens/joint_review_screen.dart';
-import 'package:qc_solder/services/ai/ai_inference_service.dart';
+import 'package:solderlab/core/constants/app_constants.dart';
+import 'package:solderlab/core/localization/locale_provider.dart';
+import 'package:solderlab/core/utils/bounding_box.dart';
+import 'package:solderlab/data/database/app_database.dart';
+import 'package:solderlab/data/models/defect_type_model.dart';
+import 'package:solderlab/data/models/inspection_joint_model.dart';
+import 'package:solderlab/data/models/inspection_model.dart';
+import 'package:solderlab/presentation/screens/inspection_result_screen.dart';
+import 'package:solderlab/presentation/screens/joint_review_screen.dart';
+import 'package:solderlab/services/ai/ai_inference_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -27,9 +28,8 @@ void main() {
     });
   });
 
-  group('PENGUJIAN UI & FITUR SCAN SOLDERLAB (SIAP LAUNCHING)', () {
+  group('SOLDERLAB SCAN & REVIEW UI TESTS (EN DEFAULT + ID SWITCH)', () {
     late String testImagePath;
-    late Uint8List testImageBytes;
 
     setUp(() async {
       final tempDir = Directory.systemTemp.createTempSync('qc_ui_test_');
@@ -38,18 +38,20 @@ void main() {
       img.fillCircle(image, x: 200, y: 200, radius: 30, color: img.ColorRgb8(240, 240, 240));
 
       final file = File('${tempDir.path}/test_board.png');
-      testImageBytes = Uint8List.fromList(img.encodePng(image));
-      await file.writeAsBytes(testImageBytes);
+      await file.writeAsBytes(img.encodePng(image));
       testImagePath = file.path;
     });
 
-    testWidgets('1. Layar Kalibrasi JointReviewScreen: Render foto, interaksi tambah/kurang reticle pad', (WidgetTester tester) async {
+    testWidgets('1. JointReviewScreen: Render photo, add/remove reticle pads in EN & ID', (WidgetTester tester) async {
       final initialBoxes = [
         const NormalizedBoundingBox(x: 0.5, y: 0.5, width: 0.15, height: 0.15),
       ];
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
 
       await tester.pumpWidget(
-        ProviderScope(
+        UncontrolledProviderScope(
+          container: container,
           child: MaterialApp(
             home: JointReviewScreen(
               imagePath: testImagePath,
@@ -59,31 +61,44 @@ void main() {
         ),
       );
 
+      for (int i = 0; i < 30; i++) {
+        if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
-      // Verifikasi komponen UI utama ter-render
-      expect(find.text('Konfirmasi Titik Solder (1 Pad)'), findsOneWidget);
+      expect(find.text('Confirm Solder Points (1 Pad)'), findsOneWidget);
       expect(find.text('1 PAD'), findsOneWidget);
+      expect(find.text('Start Quality Evaluation (1 Point) →'), findsOneWidget);
+
+      // Tap inside the fitted 400x400 PCB photo region (away from the (0.5, 0.5) pad)
+      final addTapPos = tester.getCenter(find.byType(Image)) - const Offset(80, 80);
+      await tester.tapAt(addTapPos);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm Solder Points (2 Pads)'), findsOneWidget);
+      expect(find.text('2 PADS'), findsOneWidget);
+
+      await tester.tapAt(addTapPos);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm Solder Points (1 Pad)'), findsOneWidget);
+      expect(find.text('1 PAD'), findsOneWidget);
+
+      // Verify instant Bahasa Indonesia toggle, then restore English default for subsequent tests
+      container.read(localeProvider.notifier).setLocale('id');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(find.text('Konfirmasi Titik Solder (1 Pad)'), findsOneWidget);
       expect(find.text('Mulai Evaluasi Mutu (1 Titik) →'), findsOneWidget);
 
-      // Ketuk area layar untuk menambahkan titik baru
-      await tester.tapAt(const Offset(100, 150));
+      container.read(localeProvider.notifier).setLocale('en');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
       await tester.pumpAndSettle();
-
-      // Jumlah titik bertambah menjadi 2
-      expect(find.text('Konfirmasi Titik Solder (2 Pad)'), findsOneWidget);
-      expect(find.text('2 PAD'), findsOneWidget);
-
-      // Ketuk kembali titik yang baru ditambahkan untuk menghapusnya
-      await tester.tapAt(const Offset(100, 150));
-      await tester.pumpAndSettle();
-
-      // Jumlah titik kembali menjadi 1
-      expect(find.text('Konfirmasi Titik Solder (1 Pad)'), findsOneWidget);
-      expect(find.text('1 PAD'), findsOneWidget);
     });
 
-    testWidgets('2. Layar Hasil Pemeriksaan InspectionResultScreen: Kalkulasi Metrik, Ringkasan IPC & Persistensi', (WidgetTester tester) async {
+    testWidgets('2. InspectionResultScreen: Metrics, IPC Override, Persistence & Bilingual Parity', (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -94,7 +109,7 @@ void main() {
       final now = DateTime.now().toIso8601String();
       final mockInspection = InspectionModel(
         id: 99,
-        inspectionCode: 'QC-20261122-TEST99',
+        inspectionCode: 'SL-20261201-TEST99',
         inspectedAt: now,
         boardType: AppConstants.boardGeneralPcb,
         totalJoints: 2,
@@ -103,7 +118,7 @@ void main() {
         uncertainCount: 0,
         overallResult: 'FAIL',
         imagePath: testImagePath,
-        modelVersion: 'QC-Solder-General-Linear-V5',
+        modelVersion: 'Soldy-Net-V7',
         totalInferenceTimeMs: 1240,
         imageQualityStatus: 'OPTIMAL',
         manualReviewStatus: false,
@@ -119,8 +134,8 @@ void main() {
             defectType: const DefectTypeModel(
               id: 5,
               defectCode: 'D4_EXCESS',
-              defectName: 'Kelebihan Timah (Excess Solder)',
-              description: 'Meniskus timah cembung berlebih',
+              defectName: 'Excess Solder',
+              description: 'Excessive bulbous tin',
               category: 'VOLUME',
               qualityStatus: 'FAIL',
             ),
@@ -144,63 +159,70 @@ void main() {
         totalLatencyMs: 1240,
       );
 
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
       await tester.pumpWidget(
-        ProviderScope(
+        UncontrolledProviderScope(
+          container: container,
           child: MaterialApp(
-            home: InspectionResultScreen(
-              result: inferenceResult,
-              rawImageBytes: testImageBytes,
-            ),
+            home: InspectionResultScreen(result: inferenceResult),
           ),
         ),
       );
 
       await tester.pumpAndSettle();
 
-      // Verifikasi Tampilan Status Utama SolderLab
-      expect(find.text('Hasil Pemeriksaan Solder'), findsOneWidget);
+      // Default English checks
+      expect(find.text('Solder Inspection Results'), findsOneWidget);
       expect(find.text('REWORK'), findsWidgets);
-      expect(find.text('#QC-20261122-TEST99 • PCB Umum'), findsOneWidget);
-      expect(find.text('Terdapat 1 Titik Solder Perlu Rework'), findsOneWidget);
+      expect(find.text('#SL-20261201-TEST99 • General PCB (THT)'), findsOneWidget);
+      expect(find.text('1 Solder Joint(s) Require Rework'), findsOneWidget);
 
-      // Verifikasi Metrik Kartu
-      expect(find.text('TOTAL TITIK'), findsOneWidget);
-      expect(find.text('2'), findsOneWidget); // Total Joints
-      expect(find.text('1'), findsWidgets); // Pass & Fail Count
+      expect(find.text('TOTAL JOINTS'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.text('1'), findsWidgets);
 
-      // Verifikasi Daftar Sambungan Solder
-      expect(find.text('TITIK SAMBUNGAN PERLU REWORK'), findsOneWidget);
-      expect(find.text('Kaki #1 • Pad Sambungan'), findsOneWidget);
-      expect(find.text('Kelebihan Timah (Excess Solder)'), findsOneWidget);
-      expect(find.text('Tindakan: Sentuh mata solder hangat ke pad dan serap timah berlebih menggunakan copper wick.'), findsOneWidget);
+      expect(find.text('JOINTS REQUIRING REWORK'), findsOneWidget);
+      expect(find.text('Joint #1 • Solder Pad'), findsOneWidget);
+      expect(find.text('Excess Solder'), findsOneWidget);
+      expect(find.text('Action: Touch heated tip with fluxed copper wick to draw away excess solder.'), findsOneWidget);
 
-      // Uji Koreksi Manual pada Kaki #1 -> ubah menjadi PASS_NORMAL
-      await tester.ensureVisible(find.text('Kaki #1 • Pad Sambungan'));
-      await tester.tap(find.text('Kaki #1 • Pad Sambungan'));
+      // Manual override Joint #1 -> PASS_NORMAL
+      await tester.ensureVisible(find.text('Joint #1 • Solder Pad'));
+      await tester.tap(find.text('Joint #1 • Solder Pad'));
       await tester.pumpAndSettle();
-      expect(find.text('Koreksi Manual • Kaki #1'), findsOneWidget);
+      expect(find.text('Manual Override • Joint #1'), findsOneWidget);
       await tester.tap(find.text('PASS_NORMAL'));
       await tester.pumpAndSettle();
 
-      // Setelah koreksi manual seluruh titik menjadi LULUS
-      expect(find.text('Lulus Standar: Solder Optimal'), findsOneWidget);
+      expect(find.text('Standard Passed: Optimal Solder'), findsOneWidget);
 
-      // Verifikasi Tombol Simpan
-      expect(find.text('Simpan ke Log →'), findsOneWidget);
-      await tester.tap(find.text('Simpan ke Log →'));
+      // Save button
+      expect(find.text('Save to Log'), findsOneWidget);
+      await tester.tap(find.text('Save to Log'));
       await tester.pump();
 
-      // Tunggu hingga proses penyimpanan asinkron basis data selesai
       for (int i = 0; i < 30; i++) {
-        if (find.text('Tersimpan ✓').evaluate().isNotEmpty) break;
+        if (find.text('Saved').evaluate().isNotEmpty) break;
         await tester.runAsync(() async {
           await Future.delayed(const Duration(milliseconds: 100));
         });
         await tester.pump();
       }
 
-      // Tombol berubah status menjadi tersimpan
-      expect(find.text('Tersimpan ✓'), findsOneWidget);
+      expect(find.text('Saved'), findsOneWidget);
+
+      // Switch to Bahasa Indonesia and verify live UI translation
+      container.read(localeProvider.notifier).setLocale('id');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(find.text('Hasil Pemeriksaan Solder'), findsOneWidget);
+      expect(find.text('Tersimpan'), findsOneWidget);
+
+      container.read(localeProvider.notifier).setLocale('en');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
     });
   });
 }

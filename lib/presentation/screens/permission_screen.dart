@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,8 @@ import 'main_navigation_scaffold.dart';
 
 /// Halaman Permintaan Perizinan Aplikasi SolderLab (Kamera Real-Time & Info Sandbox Offline)
 class PermissionScreen extends ConsumerStatefulWidget {
-  const PermissionScreen({super.key});
+  final bool returnResultOnGrant;
+  const PermissionScreen({super.key, this.returnResultOnGrant = false});
 
   @override
   ConsumerState<PermissionScreen> createState() => _PermissionScreenState();
@@ -40,8 +42,8 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
     if (_isRequesting) return;
     if (!_cameraGranted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Aktifkan izin kamera agar pemindai solder dapat berjalan.'),
+        SnackBar(
+          content: Text(ref.tr('enableCameraSnack')),
           backgroundColor: AppTheme.failRed,
         ),
       );
@@ -54,16 +56,23 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
       if (!mounted) return;
       if (!osGranted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Izin kamera ditolak oleh sistem Android. Izinkan kamera untuk memindai PCB.'),
+          SnackBar(
+            content: Text(ref.tr('cameraDeniedSnack')),
             backgroundColor: AppTheme.failRed,
           ),
         );
         return;
       }
 
-      await ref.read(repositoryProvider).setPermissionGranted(true);
-      if (mounted) {
+      try {
+        await ref.read(repositoryProvider).setPermissionGranted(true);
+      } catch (e, st) {
+        developer.log('Persist permission skipped: $e', name: 'PermissionScreen', stackTrace: st);
+      }
+      if (!mounted) return;
+      if (widget.returnResultOnGrant) {
+        Navigator.pop(context, true);
+      } else {
         Navigator.pushReplacement(
           context,
           SolderPageRoute(builder: (_) => const MainNavigationScaffold()),
@@ -81,142 +90,165 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
       appBar: AppBar(
-        title: const Text('Izin Akses Perangkat'),
+        title: Text(ref.tr('permissionAppBar')),
         centerTitle: true,
       ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Center(
-                child: AppLogo(size: 48, showText: true, fontSize: 20),
-              ),
-              const SizedBox(height: 24),
-              Center(
-                child: Text(
-                  ref.tr('deviceAccessRequired'),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
-                    color: AppTheme.slateBlueDark,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Center(
-                child: Text(
-                  ref.tr('permissionDesc'),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppTheme.textSecondary,
-                    height: 1.4,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // 1. Izin Kamera (aktif)
-              _buildPermissionTile(
-                icon: Icons.camera_alt_outlined,
-                title: ref.tr('cameraPermissionTitle'),
-                description: ref.tr('cameraPermissionDesc'),
-                isGranted: _cameraGranted,
-                onToggle: (val) => setState(() => _cameraGranted = val),
-              ),
-              const SizedBox(height: 12),
-
-              // 2. Informasi Sandbox Privat Offline (tanpa izin penyimpanan eksternal)
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: AppTheme.cardDecoration(),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: math.max(0.0, constraints.maxHeight - 32.0)),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppTheme.softSky,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.lock_outline_rounded, color: AppTheme.slateBlue, size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ref.tr('localSandboxTitle'),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Center(
+                          child: AppLogo(
+                            size: 48,
+                            showText: true,
+                            fontSize: 20,
+                            subtitle: ref.tr('logoSubtitle'),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Center(
+                          child: Text(
+                            ref.tr('deviceAccessRequired'),
                             style: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: AppTheme.slateBlueDark,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            ref.tr('localSandboxDesc'),
-                            style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.3),
+                        ),
+                        const SizedBox(height: 6),
+                        Center(
+                          child: Text(
+                            ref.tr('permissionDesc'),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppTheme.textSecondary,
+                              height: 1.4,
+                            ),
                           ),
-                        ],
+                        ),
+                        const SizedBox(height: 20),
+
+                        // 1. Camera Permission
+                        _buildPermissionTile(
+                          icon: Icons.camera_alt_outlined,
+                          title: ref.tr('cameraPermissionTitle'),
+                          description: ref.tr('cameraPermissionDesc'),
+                          isGranted: _cameraGranted,
+                          onToggle: (val) => setState(() => _cameraGranted = val),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // 2. Private Offline Sandbox
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: AppTheme.cardDecoration(),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.softSky,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Icon(Icons.lock_outline_rounded, color: AppTheme.slateBlue, size: 20),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      ref.tr('localSandboxTitle'),
+                                      style: const TextStyle(
+                                          fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      ref.tr('localSandboxDesc'),
+                                      style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary, height: 1.3),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.verified_user_outlined, color: AppTheme.passGreen, size: 20),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // 3. Privacy Guarantee
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: AppTheme.cardDecoration(
+                            backgroundColor: AppTheme.softSky,
+                            borderColor: AppTheme.softSkyBorder,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.security_rounded, size: 22, color: AppTheme.slateBlue),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  ref.tr('privacyGuarantee'),
+                                  style: const TextStyle(fontSize: 11, color: AppTheme.slateBlueDark, height: 1.35),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Action Button
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: ElevatedButton(
+                          onPressed: _isRequesting ? null : _onContinue,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.slateBlue,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            elevation: 0,
+                          ),
+                          child: Text(
+                            ref.tr('grantAndContinue'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                    const Icon(Icons.verified_user_outlined, color: AppTheme.passGreen, size: 20),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-
-              // 3. Jaminan Privasi
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: AppTheme.cardDecoration(
-                  backgroundColor: AppTheme.softSky,
-                  borderColor: AppTheme.softSkyBorder,
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.security_rounded, size: 22, color: AppTheme.slateBlue),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        ref.tr('privacyGuarantee'),
-                        style: const TextStyle(fontSize: 11, color: AppTheme.slateBlueDark, height: 1.35),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Spacer(),
-
-              // Tombol Setujui & Lanjutkan
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: _isRequesting ? null : _onContinue,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.slateBlue,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: Text(
-                    ref.tr('grantAndContinue'),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

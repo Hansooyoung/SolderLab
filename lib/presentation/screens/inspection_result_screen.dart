@@ -1,32 +1,31 @@
 import 'dart:developer' as developer;
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import '../../core/animations/anim_kit.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/localization/app_strings.dart';
+import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/models/defect_type_model.dart';
 import '../../data/models/inspection_joint_model.dart';
 import '../../data/models/inspection_model.dart';
+import '../../features/shared/widgets/soldy_avatar_animated.dart';
+import '../../features/shared/widgets/soldy_coach_banner.dart';
 import '../../services/ai/ai_inference_service.dart';
 import '../../services/export/export_service.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/status_chip.dart';
-import '../../features/shared/widgets/soldy_avatar_animated.dart';
-import '../../features/shared/widgets/soldy_coach_banner.dart';
 import 'camera_scan_screen.dart';
-import '../../core/animations/anim_kit.dart';
 
 /// Layar Tampilan Hasil Analisis SolderLab
 class InspectionResultScreen extends ConsumerStatefulWidget {
   final MultiSolderInferenceResult result;
-  final Uint8List rawImageBytes;
 
   const InspectionResultScreen({
     super.key,
     required this.result,
-    required this.rawImageBytes,
   });
 
   @override
@@ -96,8 +95,8 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Pemeriksaan berhasil disimpan ke basis data SQLite lokal.'),
+          SnackBar(
+            content: Text(ref.tr('saveSuccessSnack')),
             backgroundColor: AppTheme.slateBlue,
           ),
         );
@@ -106,7 +105,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal menyimpan pemeriksaan: $e'),
+            content: Text('${ref.tr('saveFailSnack')}: $e'),
             backgroundColor: AppTheme.failRed,
           ),
         );
@@ -121,17 +120,19 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
   }
 
   static const List<DefectTypeModel> _fallbackDefectTypes = [
-    DefectTypeModel(id: 1, defectCode: 'PASS_NORMAL', defectName: 'Normal Solder (PASS)', description: 'Meniskus cekung ideal', category: 'CONFORMANCE', qualityStatus: 'PASS'),
-    DefectTypeModel(id: 2, defectCode: 'D1_BRIDGE', defectName: 'Jembatan Solder (Bridge)', description: 'Hubung singkat antar pad', category: 'VOLUME', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 3, defectCode: 'D2_COLD', defectName: 'Solder Dingin (Cold Joint)', description: 'Permukaan kusam atau retak', category: 'THERMAL', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 4, defectCode: 'D3_INSUFFICIENT', defectName: 'Kurang Timah (Insufficient)', description: 'Pembasahan timah tidak cukup', category: 'WETTING', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 5, defectCode: 'D4_EXCESS', defectName: 'Kelebihan Timah (Excess Solder)', description: 'Gumpalan timah cembung berlebih', category: 'VOLUME', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 6, defectCode: 'D5_PINHOLE', defectName: 'Lubang Jarum (Pinhole)', description: 'Rongga gas mikro', category: 'THERMAL', qualityStatus: 'FAIL'),
+    DefectTypeModel(id: 1, defectCode: 'PASS_NORMAL', defectName: 'Normal Solder Joint', description: 'Ideal concave meniscus', category: 'CONFORMANCE', qualityStatus: 'PASS'),
+    DefectTypeModel(id: 2, defectCode: 'D1_BRIDGE', defectName: 'Solder Bridging', description: 'Short circuit across pads', category: 'VOLUME', qualityStatus: 'FAIL'),
+    DefectTypeModel(id: 3, defectCode: 'D2_COLD', defectName: 'Cold / Disturbed Solder', description: 'Dull or fractured surface', category: 'THERMAL', qualityStatus: 'FAIL'),
+    DefectTypeModel(id: 4, defectCode: 'D3_INSUFFICIENT', defectName: 'Insufficient Wetting / Solder', description: 'Starved solder wetting', category: 'WETTING', qualityStatus: 'FAIL'),
+    DefectTypeModel(id: 5, defectCode: 'D4_EXCESS', defectName: 'Excess Solder', description: 'Excessive bulbous tin', category: 'VOLUME', qualityStatus: 'FAIL'),
+    DefectTypeModel(id: 6, defectCode: 'D5_PINHOLE', defectName: 'Pin Holes / Blow Holes', description: 'Microscopic gas void', category: 'THERMAL', qualityStatus: 'FAIL'),
   ];
 
   Future<void> _overrideJointStatus(int jointListIndex) async {
     final insp = _currentInspection;
     if (insp == null) return;
+    final locale = ref.read(localeProvider);
+    final isId = locale == 'id';
     final joint = insp.joints[jointListIndex];
     final defectTypes = ref.read(defectTypesProvider).value ?? _fallbackDefectTypes;
 
@@ -143,6 +144,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
+        final currentLabel = joint.defectType?.defectCode != null
+            ? AppStrings.defectName(joint.defectType!.defectCode, locale, fallback: joint.defectType!.defectName)
+            : joint.result;
         return SafeArea(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
@@ -151,7 +155,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Koreksi Manual • Kaki #${joint.jointIndex}',
+                  isId
+                      ? 'Koreksi Manual • Kaki #${joint.jointIndex}'
+                      : 'Manual Override • Joint #${joint.jointIndex}',
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w800,
@@ -160,7 +166,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Prediksi AI: ${joint.defectType?.defectName ?? joint.result} (${(joint.confidence * 100).toStringAsFixed(0)}%)',
+                  isId
+                      ? 'Prediksi AI: $currentLabel (${(joint.confidence * 100).toStringAsFixed(0)}%)'
+                      : 'AI Prediction: $currentLabel (${(joint.confidence * 100).toStringAsFixed(0)}%)',
                   style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                 ),
                 const SizedBox(height: 12),
@@ -174,7 +182,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                       color: isPassOption ? AppTheme.passGreen : AppTheme.failRed,
                     ),
                     title: Text(
-                      dt.defectName,
+                      AppStrings.defectName(dt.defectCode, locale, fallback: dt.defectName),
                       style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                     ),
                     subtitle: Text(
@@ -244,17 +252,18 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
 
   Future<void> _exportPdf() async {
     if (_currentInspection == null) return;
+    final locale = ref.read(localeProvider);
     try {
-      final path = await ExportService.exportInspectionToPdf(_currentInspection!);
+      final path = await ExportService.exportInspectionToPdf(_currentInspection!, locale: locale);
       final shared = await ExportService.shareExportFile(
         path,
         mimeType: 'application/pdf',
-        title: 'Bagikan Laporan PDF SolderLab',
+        title: ref.tr('sharePdfTitle'),
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(shared ? 'Membuka pilihan bagikan/simpan PDF...' : 'PDF berhasil dibuat: $path'),
+            content: Text(shared ? ref.tr('openingPdfShare') : '${ref.tr('pdfCreated')}: $path'),
             backgroundColor: AppTheme.slateBlue,
           ),
         );
@@ -262,7 +271,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ekspor gagal: $e')),
+          SnackBar(content: Text('${ref.tr('exportFailed')}: $e')),
         );
       }
     }
@@ -288,10 +297,22 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
 
   @override
   Widget build(BuildContext context) {
+    final locale = ref.watch(localeProvider);
+    final isId = locale == 'id';
     final insp = _currentInspection;
     if (insp == null) {
-      return const Scaffold(
-        body: Center(child: Text('Data pemeriksaan tidak tersedia.')),
+      return Scaffold(
+        backgroundColor: AppTheme.warmEggshell,
+        appBar: AppBar(
+          backgroundColor: AppTheme.warmEggshell,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.slateBlue),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(ref.tr('inspectionResultTitle')),
+        ),
+        body: Center(child: Text(ref.tr('inspectionUnavailable'))),
       );
     }
 
@@ -307,15 +328,25 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         ? AppTheme.slateBlueDark
         : (isUncertain ? const Color(0xFFB45309) : AppTheme.failRed);
     final String bannerHeadline = isPass
-        ? 'Lulus Standar: Solder Optimal'
+        ? ref.tr('passHeadline')
         : (isUncertain
-            ? 'Perlu Verifikasi Manual (${insp.uncertainCount} Titik)'
-            : 'Terdapat ${insp.failCount} Titik Solder Perlu Rework');
+            ? (isId
+                ? 'Perlu Verifikasi Manual (${insp.uncertainCount} Titik)'
+                : 'Manual Verification Needed (${insp.uncertainCount} Joints)')
+            : (isId
+                ? 'Terdapat ${insp.failCount} Titik Solder Perlu Rework'
+                : '${insp.failCount} Solder Joint(s) Require Rework'));
     final String bannerBody = isPass
-        ? 'Seluruh ${insp.totalJoints} titik sambungan memenuhi kriteria visual meniskus ideal (< 90°).'
+        ? (isId
+            ? 'Seluruh ${insp.totalJoints} titik sambungan memenuhi kriteria visual meniskus ideal (< 90°).'
+            : 'All ${insp.totalJoints} solder joints satisfy ideal concave meniscus criteria (< 90°).')
         : (isUncertain
-            ? '${insp.passCount} titik optimal • ${insp.uncertainCount} titik memiliki keyakinan rendah; ketuk kartu untuk konfirmasi manual.'
-            : '${insp.passCount} titik optimal • ${insp.failCount} titik perlu rework${insp.uncertainCount > 0 ? " • ${insp.uncertainCount} perlu tinjauan" : ""}.');
+            ? (isId
+                ? '${insp.passCount} titik optimal • ${insp.uncertainCount} titik memiliki keyakinan rendah; ketuk kartu untuk konfirmasi manual.'
+                : '${insp.passCount} optimal joints • ${insp.uncertainCount} low-confidence joint(s); tap a card to confirm manually.')
+            : (isId
+                ? '${insp.passCount} titik optimal • ${insp.failCount} titik perlu rework${insp.uncertainCount > 0 ? " • ${insp.uncertainCount} perlu tinjauan" : ""}.'
+                : '${insp.passCount} optimal • ${insp.failCount} require rework${insp.uncertainCount > 0 ? " • ${insp.uncertainCount} need review" : ""}.'));
 
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
@@ -326,9 +357,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
           icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.slateBlue),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
-          'Hasil Pemeriksaan Solder',
-          style: TextStyle(
+        title: Text(
+          ref.tr('inspectionResultTitle'),
+          style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
             color: AppTheme.slateBlueDark,
@@ -337,7 +368,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         actions: [
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined, color: AppTheme.slateBlue),
-            tooltip: 'Ekspor PDF',
+            tooltip: ref.tr('exportPdfTooltip'),
             onPressed: _exportPdf,
           ),
         ],
@@ -347,7 +378,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
           children: [
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                 children: [
                   // 1. Header Banner Status
                   FadeSlideIn(
@@ -377,7 +408,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                             children: [
                               Expanded(
                                 child: Text(
-                                  '#${insp.inspectionCode} • ${insp.boardName}',
+                                  '#${insp.inspectionCode} • ${insp.boardNameFor(locale)}',
                                   style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w800,
@@ -392,7 +423,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                               PopIn(
                                 child: StatusChip(
                                   status: insp.overallStatus,
-                                  useIndonesian: true,
+                                  useIndonesian: isId,
                                 ),
                               ),
                             ],
@@ -431,7 +462,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                                   const SizedBox(width: 6),
                                   Flexible(
                                     child: Text(
-                                      'Soldy AI menyaring ${widget.result.filteredNonSolderCount} kaki komponen utuh / non-solder',
+                                      isId
+                                          ? 'Soldy AI menyaring ${widget.result.filteredNonSolderCount} kaki komponen utuh / non-solder'
+                                          : 'Soldy AI filtered ${widget.result.filteredNonSolderCount} uncut lead / non-solder object(s)',
                                       style: const TextStyle(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.w700,
@@ -449,61 +482,76 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                   ),
                   const SizedBox(height: 12),
 
-                  // Kartu Analisa Soldy AI Interaktif (Mood & Kiat Perbaikan)
+                  // Soldy AI Coach Banner
                   FadeSlideIn(
                     index: 1,
                     child: SoldyCoachBanner(
                       mood: isPass
                           ? SoldyMood.happy
                           : (isUncertain ? SoldyMood.warning : SoldyMood.alert),
-                      badge: 'ANALISIS SOLDY AI',
+                      badge: ref.tr('soldyAnalysisBadge'),
+                      locale: locale,
                       messages: isPass
-                          ? [
-                              'Mantap! Seluruh ${insp.totalJoints} sambungan timah tampak bersih, cekung, dan menempel kuat di pad PCB.',
-                              'Kamu tetap dapat mengetuk kartu kaki di bawah jika ingin mengoreksi atau menyimpan log inspeksi.',
-                            ]
-                          : [
-                              'Soldy menemukan ${insp.failCount} titik perlu diperbaiki. Ketuk kartu titik mana pun untuk melihat atau koreksi status manual.',
-                              'Setelah merapikan solder dengan flux/wick, bersihkan sisa flux dengan IPA lalu gunakan tombol Foto Ulang Rework.',
-                            ],
+                          ? (isId
+                              ? [
+                                  'Mantap! Seluruh ${insp.totalJoints} sambungan timah tampak bersih, cekung, dan menempel kuat di pad PCB.',
+                                  'Kamu tetap dapat mengetuk kartu kaki di bawah jika ingin mengoreksi atau menyimpan log inspeksi.',
+                                ]
+                              : [
+                                  'Great work! All ${insp.totalJoints} solder joints show clean concave fillets with full pad wetting.',
+                                  'Tap any joint card below to verify details or save this session to your offline log.',
+                                ])
+                          : (isId
+                              ? [
+                                  'Soldy menemukan ${insp.failCount} titik perlu diperbaiki. Ketuk kartu titik mana pun untuk melihat atau koreksi status manual.',
+                                  'Setelah merapikan solder dengan flux/wick, bersihkan sisa flux dengan IPA lalu gunakan tombol Scan Rework.',
+                                ]
+                              : [
+                                  'Soldy flagged ${insp.failCount} joint(s) for rework. Tap any joint card below to inspect or override manually.',
+                                  'After reworking with flux and wick, clean residual flux with IPA and tap Rework Scan.',
+                                ]),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
-                  // 2. Tiga Kotak Metrik Ringkasan
+                  // 2. Three Metric Cards
                   FadeSlideIn(
                     index: 1,
                     child: Row(
                       children: [
                         Expanded(
                           child: _buildMetricBox(
-                            title: 'TOTAL TITIK',
+                            title: ref.tr('totalPointsBox'),
                             numericValue: insp.totalJoints,
-                            subtitle: 'Kaki diperiksa',
+                            subtitle: ref.tr('padsInspectedSub'),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: _buildMetricBox(
-                            title: 'OPTIMAL',
+                            title: ref.tr('optimalBox'),
                             numericValue: insp.passCount,
-                            subtitle: '${insp.yieldRate.toStringAsFixed(0)}% Sesuai',
+                            subtitle: isId
+                                ? '${insp.yieldRate.toStringAsFixed(0)}% Sesuai'
+                                : '${insp.yieldRate.toStringAsFixed(0)}% Pass',
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: _buildMetricBox(
-                            title: 'PERLU REWORK',
+                            title: ref.tr('reworkBox'),
                             numericValue: insp.failCount,
-                            subtitle: insp.failCount > 0 ? 'Perlu perbaikan' : 'Nol defek',
+                            subtitle: insp.failCount > 0
+                                ? ref.tr('needsFixSub')
+                                : ref.tr('zeroDefectsSub'),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
 
-                  // 3. Citra Hasil Foto jika ada (ketuk untuk perbesar interaktif)
+                  // 3. Annotated PCB Evidence Photo
                   if (insp.imagePath.isNotEmpty && File(insp.imagePath).existsSync()) ...[
                     FadeSlideIn(
                       index: 2,
@@ -530,12 +578,15 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                                     color: Colors.black.withValues(alpha: 0.65),
                                     borderRadius: BorderRadius.circular(8),
                                   ),
-                                  child: const Row(
+                                  child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.zoom_in_rounded, color: Colors.white, size: 14),
-                                      SizedBox(width: 4),
-                                      Text('Perbesar', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+                                      const Icon(Icons.zoom_in_rounded, color: Colors.white, size: 14),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        ref.tr('zoom'),
+                                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -545,12 +596,14 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                         ),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 16),
                   ],
 
-                  // 4. Daftar Rework / Rincian Titik Solder
+                  // 4. Joint Breakdown List
                   Text(
-                    insp.failCount > 0 ? 'TITIK SAMBUNGAN PERLU REWORK' : 'RINCIAN SEMUA SAMBUNGAN',
+                    insp.failCount > 0
+                        ? ref.tr('reworkSectionTitle')
+                        : ref.tr('allJointsSectionTitle'),
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w800,
@@ -569,13 +622,13 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                       final joint = insp.joints[index];
                       return FadeSlideIn(
                         index: 3 + (index % 8),
-                        child: _buildJointCard(joint, index),
+                        child: _buildJointCard(joint, index, locale),
                       );
                     },
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
 
-                  // 5. Prosedur Verifikasi Ulang
+                  // 5. Re-Verification Procedure
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: AppTheme.cardDecoration(
@@ -587,23 +640,23 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                       children: [
                         const Icon(Icons.info_outline_rounded, color: AppTheme.slateBlue, size: 20),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'PROSEDUR VERIFIKASI ULANG',
-                                style: TextStyle(
+                                ref.tr('reverifyTitle'),
+                                style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w800,
                                   color: AppTheme.slateBlue,
                                   letterSpacing: 0.6,
                                 ),
                               ),
-                              SizedBox(height: 4),
+                              const SizedBox(height: 4),
                               Text(
-                                'Setelah menyolder ulang titik di atas, bersihkan residu pasta flux dengan alkohol isopropil (IPA) lalu lakukan foto ulang untuk memastikan akseptansi mutu.',
-                                style: TextStyle(
+                                ref.tr('reverifyBody'),
+                                style: const TextStyle(
                                   fontSize: 11.5,
                                   color: AppTheme.textPrimary,
                                   height: 1.35,
@@ -615,12 +668,12 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
                 ],
               ),
             ),
 
-            // Bottom Action Dock
+            // Bottom Action Dock (clean 1-line buttons)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               decoration: const BoxDecoration(
@@ -636,12 +689,15 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                         onPressed: _handleRetakeOrRework,
                         icon: Icon(isPass ? Icons.add_a_photo_outlined : Icons.build_circle_outlined, size: 18),
                         label: Text(
-                          isPass ? 'Foto PCB Lain' : 'Foto Ulang Rework',
+                          isPass ? ref.tr('scanOtherBoard') : ref.tr('reworkRescanBtn'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                         ),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: isPass ? AppTheme.slateBlue : AppTheme.failRed,
                           side: BorderSide(color: isPass ? AppTheme.softSkyBorder : AppTheme.failRed, width: 1.5),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
                       ),
@@ -659,12 +715,17 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                                 ? const PopIn(child: Icon(Icons.check_circle_rounded, size: 18))
                                 : const Icon(Icons.save_rounded, size: 18),
                         label: Text(
-                          _isSaving ? 'Menyimpan...' : (_isSaved ? 'Tersimpan ✓' : 'Simpan ke Log →'),
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                          _isSaving
+                              ? ref.tr('saving')
+                              : (_isSaved ? ref.tr('saved') : ref.tr('saveToLog')),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _isSaved ? AppTheme.slateBlue : AppTheme.slateBlue,
+                          backgroundColor: AppTheme.slateBlue,
                           foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                           elevation: 0,
                         ),
@@ -716,6 +777,8 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         children: [
           Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 9.5,
               fontWeight: FontWeight.w800,
@@ -735,6 +798,8 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
           const SizedBox(height: 2),
           Text(
             subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 9.5,
               color: AppTheme.textSecondary,
@@ -745,7 +810,8 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     );
   }
 
-  Widget _buildJointCard(InspectionJointModel joint, int index) {
+  Widget _buildJointCard(InspectionJointModel joint, int index, String locale) {
+    final bool isId = locale == 'id';
     final isJointPass = joint.isPass;
     final isJointUncertain = joint.isUncertain;
     final Color cardBorder = isJointPass
@@ -760,6 +826,14 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     final IconData iconData = isJointPass
         ? Icons.check_circle_outline_rounded
         : (isJointUncertain ? Icons.help_outline_rounded : Icons.build_circle_outlined);
+
+    final defectLabel = joint.defectType?.defectCode != null
+        ? AppStrings.defectName(joint.defectType!.defectCode, locale, fallback: joint.defectType!.defectName)
+        : (isJointPass
+            ? (isId ? 'Meniskus Cekung Ideal (< 90°)' : 'Ideal Concave Meniscus (< 90°)')
+            : (isJointUncertain
+                ? (isId ? 'Perlu Verifikasi Operator' : 'Operator Verification Needed')
+                : (isId ? 'Perlu Rework' : 'Rework Required')));
 
     return InkWell(
       onTap: () => _overrideJointStatus(index),
@@ -797,7 +871,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                     children: [
                       Expanded(
                         child: Text(
-                          'Kaki #${joint.jointIndex} • Pad Sambungan',
+                          isId
+                              ? 'Kaki #${joint.jointIndex} • Pad Sambungan'
+                              : 'Joint #${joint.jointIndex} • Solder Pad',
                           style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
@@ -811,7 +887,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                       StatusChip(
                         status: joint.result,
                         fontSize: 10,
-                        useIndonesian: true,
+                        useIndonesian: isId,
                       ),
                     ],
                   ),
@@ -820,10 +896,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                     children: [
                       Expanded(
                         child: Text(
-                          joint.defectType?.defectName ??
-                              (isJointPass
-                                  ? 'Meniskus Cekung Ideal (< 90°)'
-                                  : (isJointUncertain ? 'Perlu Verifikasi Operator' : 'Perlu Rework')),
+                          defectLabel,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -844,8 +917,10 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                   const SizedBox(height: 4),
                   Text(
                     isJointUncertain
-                        ? 'Keyakinan AI di bawah ambang. Ketuk kartu ini untuk menetapkan status manual.'
-                        : _getReworkRecommendation(joint.defectCode, isJointPass),
+                        ? (isId
+                            ? 'Keyakinan AI di bawah ambang. Ketuk kartu ini untuk menetapkan status manual.'
+                            : 'AI confidence below threshold. Tap this card to set status manually.')
+                        : AppStrings.reworkAdvice(joint.defectCode, isJointPass, locale),
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppTheme.textPrimary,
@@ -853,9 +928,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'Ketuk untuk verifikasi / koreksi status',
-                    style: TextStyle(
+                  Text(
+                    ref.tr('tapToOverride'),
+                    style: const TextStyle(
                       fontSize: 10,
                       fontWeight: FontWeight.w600,
                       color: AppTheme.slateBlue,
@@ -868,21 +943,5 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         ),
       ),
     );
-  }
-
-  String _getReworkRecommendation(String? defectCode, bool isPass) {
-    if (isPass) return 'Permukaan timah mengilap & membasahi pad dengan sempurna.';
-    switch (defectCode) {
-      case 'D1_BRIDGE':
-        return 'Tindakan: Gunakan desoldering wick / atraktor untuk memisahkan timah yang menyatu.';
-      case 'D2_COLD':
-        return 'Tindakan: Beri sedikit pasta flux lalu panaskan pad selama 2-3 detik hingga timah mengalir rata.';
-      case 'D3_INSUFFICIENT':
-        return 'Tindakan: Tambahkan sedikit timah 0.8mm berinti flux dan panaskan pad selama 1 detik.';
-      case 'D4_EXCESS':
-        return 'Tindakan: Sentuh mata solder hangat ke pad dan serap timah berlebih menggunakan copper wick.';
-      default:
-        return 'Tindakan: Lakukan solder ulang sesuai kriteria IPC-A-610.';
-    }
   }
 }

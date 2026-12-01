@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:image/image.dart' as img;
 import '../../core/constants/app_constants.dart';
@@ -1218,7 +1219,7 @@ class SoldyHeadPayload {
     return SoldyHeadPayload(
       classes: (json['classes'] as List).map((e) => e.toString()).toList(),
       mlpWeight: (json['mlp_weight'] as num?)?.toDouble() ?? 0.72,
-      threshold: (json['threshold'] as num?)?.toDouble() ?? 0.50,
+      threshold: (json['threshold'] as num?)?.toDouble() ?? 0.45,
       mean: Float32List.fromList(meanList),
       std: Float32List.fromList(stdList),
       mlps: mlpNets,
@@ -1230,7 +1231,8 @@ class SoldyHeadPayload {
     final dim = mean.length;
     final xz = Float32List(dim);
     for (int i = 0; i < dim; i++) {
-      xz[i] = (rawFeat[i] - mean[i]) / std[i];
+      final s = std[i] > 1e-6 ? std[i] : 1.0;
+      xz[i] = (rawFeat[i] - mean[i]) / s;
     }
 
     final numClasses = classes.length;
@@ -1384,7 +1386,7 @@ class SolderModelMetadata {
         .toList();
 
     return SolderModelMetadata(
-      modelName: json['model_name'] as String? ?? 'QC-Solder-Model',
+      modelName: json['model_name'] as String? ?? 'Soldy-Fallback-Model',
       datasetSource: json['dataset_source'] as String? ?? 'Embedded',
       trainingDate: json['training_date'] as String? ?? '',
       classes: (json['classes'] as List<dynamic>).map((e) => e.toString()).toList(),
@@ -1400,19 +1402,20 @@ class SolderModelMetadata {
     );
   }
 
-  /// Metadata tertanam sinkron (dipakai saat sinkron tanpa async init). Memprioritaskan V7 -> V6 -> Linear.
+  /// Metadata tertanam sinkron (dipakai saat sinkron tanpa async init). Memprioritaskan V7 -> Linear Fallback.
   static SolderModelMetadata defaultEmbedded() {
     if (_cachedPrimary != null) return _cachedPrimary!;
-    for (final path in ['assets/models/soldy_v7_model.json', 'assets/models/soldy_v6_model.json']) {
-      final f = File(path);
-      if (f.existsSync()) {
-        try {
-          _cachedPrimary = SolderModelMetadata.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
-          return _cachedPrimary!;
-        } catch (_) {}
+    final f = File('assets/models/soldy_v7_model.json');
+    if (f.existsSync()) {
+      try {
+        _cachedPrimary = SolderModelMetadata.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
+        return _cachedPrimary!;
+      } catch (e) {
+        debugPrint('[SolderModelEngine] Failed parsing soldy_v7_model.json synchronously: $e');
       }
     }
 
+    debugPrint('[SolderModelEngine] WARNING: V7 weights unavailable, falling back to Soldy-Fallback-Linear.');
     return const SolderModelMetadata(
       modelName: 'Soldy-Fallback-Linear',
       datasetSource: 'Embedded Fallback Linear Model',
@@ -1431,7 +1434,7 @@ class SolderModelMetadata {
     );
   }
 
-  /// Muat model Soldy-Net-V7 utama dari Flutter asset bundle / disk, jatuh ke V6 lalu defaultEmbedded jika gagal.
+  /// Muat model Soldy-Net-V7 utama dari Flutter asset bundle / disk, jatuh ke defaultEmbedded jika gagal.
   static Future<SolderModelMetadata> load({String? customPath}) async {
     if (_cachedPrimary != null && customPath == null) return _cachedPrimary!;
     try {
@@ -1442,22 +1445,23 @@ class SolderModelMetadata {
         return loaded;
       }
 
-      for (final assetPath in ['assets/models/soldy_v7_model.json', 'assets/models/soldy_v6_model.json']) {
-        try {
-          final jsonStr = await rootBundle.loadString(assetPath);
-          final loaded = SolderModelMetadata.fromJson(jsonDecode(jsonStr) as Map<String, dynamic>);
-          _cachedPrimary = loaded;
-          return loaded;
-        } catch (_) {}
+      const assetPath = 'assets/models/soldy_v7_model.json';
+      try {
+        final jsonStr = await rootBundle.loadString(assetPath);
+        final loaded = SolderModelMetadata.fromJson(jsonDecode(jsonStr) as Map<String, dynamic>);
+        _cachedPrimary = loaded;
+        return loaded;
+      } catch (_) {}
 
-        final localFile = File(assetPath);
-        if (localFile.existsSync()) {
-          final loaded = SolderModelMetadata.fromJson(jsonDecode(await localFile.readAsString()) as Map<String, dynamic>);
-          _cachedPrimary = loaded;
-          return loaded;
-        }
+      final localFile = File(assetPath);
+      if (localFile.existsSync()) {
+        final loaded = SolderModelMetadata.fromJson(jsonDecode(await localFile.readAsString()) as Map<String, dynamic>);
+        _cachedPrimary = loaded;
+        return loaded;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[SolderModelEngine] WARNING: Model load failed ($e), falling back to embedded linear model.');
+    }
 
     return defaultEmbedded();
   }
@@ -1486,6 +1490,7 @@ class SolderPrediction {
 
 /// Mesin Inferensi Utama SolderLab (Soldy-Net-V7 Two-Head Hybrid Ensemble)
 class SolderModelEngine {
+  static bool _loggedFallbackWarning = false;
   final SolderModelMetadata metadata;
 
   SolderModelEngine({required this.metadata});
@@ -1586,12 +1591,15 @@ class SolderModelEngine {
   }
 
   SolderPrediction _predictSoldyV6(img.Image patch, double confidenceThreshold) {
-    final rawFeat = SoldyV6FeatureExtractor.extract(patch, expectedCount: metadata.featureCount);
+    final int featCount = metadata.featureCount > 0 ? metadata.featureCount : SoldyV6FeatureExtractor.featureCount;
+    final rawFeat = SoldyV6FeatureExtractor.extract(patch, expectedCount: featCount);
     final mean = metadata.v6Mean!;
     final std = metadata.v6Std!;
-    final xz = Float32List(SoldyV6FeatureExtractor.featureCount);
-    for (int i = 0; i < SoldyV6FeatureExtractor.featureCount; i++) {
-      xz[i] = (rawFeat[i] - mean[i]) / std[i];
+    final int usable = math.min(featCount, math.min(rawFeat.length, math.min(mean.length, std.length)));
+    final xz = Float32List(featCount);
+    for (int i = 0; i < usable; i++) {
+      final s = std[i] > 1e-6 ? std[i] : 1.0;
+      xz[i] = (rawFeat[i] - mean[i]) / s;
     }
 
     final numClasses = metadata.classes.length;
@@ -1710,6 +1718,10 @@ class SolderModelEngine {
   }
 
   SolderPrediction _predictLinearFallback(img.Image patch, double confidenceThreshold) {
+    if (!_loggedFallbackWarning) {
+      _loggedFallbackWarning = true;
+      debugPrint('[SolderModelEngine] WARNING: Running Soldy-Fallback-Linear because Soldy-Net-V7 weights were not loaded.');
+    }
     final features = SolderFeatures.extract(patch);
     final rawVec = features.toVector();
     final zVec = List<double>.filled(11, 0.0);

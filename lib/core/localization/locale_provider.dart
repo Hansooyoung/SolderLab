@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../presentation/providers/inspection_providers.dart';
 import 'app_strings.dart';
 
-/// Provider Kode Bahasa Aktif ('id' = Bahasa Indonesia default, 'en' = English), dipersist di SQLite.
+/// Provider Kode Bahasa Aktif ('en' = English default, 'id' = Bahasa Indonesia), dipersist di SQLite.
 class LocaleNotifier extends Notifier<String> {
   static const String _settingKey = 'app_locale';
   bool _loaded = false;
@@ -13,12 +13,12 @@ class LocaleNotifier extends Notifier<String> {
       _loaded = true;
       Future.microtask(_loadPersistedLocale);
     }
-    return 'id';
+    return 'en';
   }
 
   Future<void> _loadPersistedLocale() async {
     try {
-      final saved = await ref.read(repositoryProvider).getStringSetting(_settingKey, 'id');
+      final saved = await ref.read(repositoryProvider).getStringSetting(_settingKey, 'en');
       if (saved == 'en' || saved == 'id') {
         state = saved;
       }

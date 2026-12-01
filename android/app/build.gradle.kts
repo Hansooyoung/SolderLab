@@ -1,5 +1,6 @@
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -12,6 +13,14 @@ val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
     FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
 }
+val requiredSigningKeys = listOf("keyAlias", "keyPassword", "storeFile", "storePassword")
+val missingSigningKeys = requiredSigningKeys.filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+val storeFileProp = keystoreProperties.getProperty("storeFile")
+val releaseStoreFile = if (!storeFileProp.isNullOrBlank()) file(storeFileProp) else null
+val hasValidReleaseSigning = keystorePropertiesFile.exists() &&
+    missingSigningKeys.isEmpty() &&
+    releaseStoreFile != null &&
+    releaseStoreFile.exists()
 
 android {
     namespace = "com.solderlab.app"
@@ -32,11 +41,11 @@ android {
     }
 
     signingConfigs {
-        if (keystorePropertiesFile.exists()) {
+        if (hasValidReleaseSigning) {
             create("release") {
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storeFile = releaseStoreFile
                 storePassword = keystoreProperties.getProperty("storePassword")
                 enableV2Signing = true
                 enableV3Signing = true
@@ -53,10 +62,17 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
+            if (!hasValidReleaseSigning) {
+                val isReleaseTask = gradle.startParameter.taskNames.any {
+                    it.contains("release", ignoreCase = true) || it.contains("bundle", ignoreCase = true)
+                }
+                if (isReleaseTask) {
+                    throw GradleException(
+                        "Release signing config incomplete: verify android/key.properties, keys $requiredSigningKeys, and storeFile path exist."
+                    )
+                }
             } else {
-                signingConfigs.getByName("debug")
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

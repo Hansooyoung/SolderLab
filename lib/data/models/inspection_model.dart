@@ -48,8 +48,9 @@ class InspectionModel {
   bool get isFail => overallResult == 'FAIL' || overallResult == 'REWORK';
   bool get isUncertain => overallResult == 'UNCERTAIN';
 
-  String get overallStatus => isPass ? 'LULUS' : (isFail ? 'REWORK' : 'UNCERTAIN');
+  String get overallStatus => isPass ? 'PASS' : (isFail ? 'REWORK' : 'UNCERTAIN');
   String get boardName => AppConstants.boardLabel(boardType);
+  String boardNameFor(String locale) => AppConstants.boardLabel(boardType, locale: locale);
   double get yieldRate => passRate;
   DateTime get createdAt => DateTime.tryParse(inspectedAt) ?? DateTime.now();
 

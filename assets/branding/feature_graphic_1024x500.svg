@@ -14,25 +14,25 @@
   <path d="M 0 0 L 1024 0 L 1024 72 Q 768 106, 512 82 Q 256 58, 0 88 Z" fill="#3B5870"/>
 
   <g transform="translate(56, 126)">
-    <rect x="0" y="0" width="268" height="34" rx="17" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.6"/>
-    <text x="134" y="22" font-family="'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="800" fill="#B45309" text-anchor="middle">✦ ASISTEN QC SOLDER SOLDY AI</text>
-    <text x="0" y="92" font-family="'Segoe UI', Arial, sans-serif" font-size="56" font-weight="900" fill="#0F172A">SolderLab</text>
-    <text x="0" y="134" font-family="'Segoe UI', Arial, sans-serif" font-size="24" font-weight="800" fill="#243748">Bisa Menyolder Rapi dari Nol</text>
-    <text x="0" y="172" font-family="'Segoe UI', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#475569">
-      <tspan x="0" dy="0">Deteksi multi-titik solder PCB secara offline dengan filter kaki komponen</tspan>
-      <tspan x="0" dy="22">belum potong dan panduan visual standar IPC-A-610.</tspan>
+    <rect x="0" y="0" width="276" height="34" rx="17" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.6"/>
+    <text x="138" y="22" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="800" fill="#B45309" text-anchor="middle">✦ SOLDY AI SOLDER INSPECTOR</text>
+    <text x="0" y="92" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="56" font-weight="900" fill="#0F172A">SolderLab</text>
+    <text x="0" y="134" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="24" font-weight="800" fill="#243748">Precision Solder QC From Scratch</text>
+    <text x="0" y="172" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="14.5" font-weight="500" fill="#475569">
+      <tspan x="0" dy="0">Offline multi-joint PCB solder inspection with uncut lead rejection</tspan>
+      <tspan x="0" dy="22">and integrated IPC-A-610 visual quality guidance.</tspan>
     </text>
     <g transform="translate(0, 224)">
-      <rect x="0" y="0" width="205" height="50" rx="13" fill="#FFFFFF" stroke="#CBE2F4" stroke-width="1.6"/>
-      <text x="16" y="23" font-family="'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="800" fill="#0F172A">✓ Cek Meniskus Ideal</text>
-      <text x="16" y="39" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="600" fill="#475569">Akurasi Soldy-Net-V6</text>
+      <rect x="0" y="0" width="210" height="50" rx="13" fill="#FFFFFF" stroke="#CBE2F4" stroke-width="1.6"/>
+      <text x="16" y="23" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="800" fill="#0F172A">✓ Ideal Meniscus Gate</text>
+      <text x="16" y="39" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="11" font-weight="600" fill="#475569">Soldy-Net-V7 Engine</text>
 
-      <rect x="219" y="0" width="215" height="50" rx="13" fill="#FFFFFF" stroke="#CBE2F4" stroke-width="1.6"/>
-      <text x="235" y="23" font-family="'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="800" fill="#0F172A">⚡ Tips Rework Instan</text>
-      <text x="235" y="39" font-family="'Segoe UI', Arial, sans-serif" font-size="11" font-weight="600" fill="#475569">Solusi D1–D5 Terpadu</text>
+      <rect x="224" y="0" width="220" height="50" rx="13" fill="#FFFFFF" stroke="#CBE2F4" stroke-width="1.6"/>
+      <text x="240" y="23" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="800" fill="#0F172A">⚡ Instant Rework Tips</text>
+      <text x="240" y="39" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="11" font-weight="600" fill="#475569">D1–D5 Defect Guide</text>
     </g>
     <rect x="0" y="294" width="246" height="44" rx="22" fill="#52738D"/>
-    <text x="123" y="321" font-family="'Segoe UI', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#FFFFFF" text-anchor="middle">Mulai Pemeriksaan PCB →</text>
+    <text x="123" y="321" font-family="'Roboto', 'Segoe UI', Arial, sans-serif" font-size="14.5" font-weight="800" fill="#FFFFFF" text-anchor="middle">Start PCB Inspection →</text>
   </g>
 
   <g transform="translate(715, 132)">

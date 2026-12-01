@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/animations/anim_kit.dart';
+import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../features/shared/widgets/soldy_avatar_animated.dart';
+import '../../features/shared/widgets/soldy_coach_banner.dart';
 import '../../services/export/export_service.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/status_chip.dart';
-import '../../features/shared/widgets/soldy_avatar_animated.dart';
-import '../../features/shared/widgets/soldy_coach_banner.dart';
 import 'inspection_detail_screen.dart';
-import '../../core/animations/anim_kit.dart';
 
-/// HistoryScreen: Layar Riwayat Pemeriksaan SolderLab (Search, Filter, Export)
+/// HistoryScreen: Layar Riwayat Pemeriksaan SolderLab (Search, Filter, Full Export)
 class HistoryScreen extends ConsumerStatefulWidget {
   const HistoryScreen({super.key});
 
@@ -27,77 +28,89 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     super.dispose();
   }
 
+  Future<void> _exportAllCsv(String locale) async {
+    final isId = locale == 'id';
+    final allList = await ref.read(repositoryProvider).getInspections(limit: null);
+    if (!mounted) return;
+    if (allList.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ref.tr('noHistoryToExport'))),
+      );
+      return;
+    }
+    final path = await ExportService.exportToCsv(allList, locale: locale);
+    final shared = await ExportService.shareExportFile(
+      path,
+      mimeType: 'text/csv',
+      title: ref.tr('shareCsvTitle'),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          shared
+              ? (isId
+                  ? 'Membuka pilihan simpan/bagikan CSV (${allList.length} sesi).'
+                  : 'Opening CSV share / save sheet (${allList.length} records).')
+              : (isId ? 'Riwayat diekspor ke: $path' : 'History exported to: $path'),
+        ),
+        backgroundColor: AppTheme.slateBlue,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final locale = ref.watch(localeProvider);
+    final isId = locale == 'id';
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     final historyAsync = ref.watch(inspectionsListProvider);
     final currentFilter = ref.watch(historyFilterProvider);
 
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
             // Header & Search
             Padding(
-              padding: const EdgeInsets.only(left: 20, right: 20, top: 12, bottom: 8),
+              padding: const EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Riwayat Pemeriksaan',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: AppTheme.slateBlueDark,
-                          letterSpacing: -0.4,
+                      Expanded(
+                        child: Text(
+                          ref.tr('historyTitle'),
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: AppTheme.slateBlueDark,
+                            letterSpacing: -0.4,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      // Quick Export Action
                       IconButton(
                         icon: const Icon(Icons.file_download_outlined, color: AppTheme.slateBlue),
-                        tooltip: 'Ekspor Semua Riwayat (CSV)',
-                        onPressed: () async {
-                          final list = historyAsync.value;
-                          if (list == null || list.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Tidak ada riwayat untuk diekspor.')),
-                            );
-                            return;
-                          }
-                          final path = await ExportService.exportToCsv(list);
-                          final shared = await ExportService.shareExportFile(
-                            path,
-                            mimeType: 'text/csv',
-                            title: 'Bagikan Riwayat SolderLab (CSV)',
-                          );
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  shared
-                                      ? 'Membuka pilihan simpan/bagikan CSV (${list.length} sesi).'
-                                      : 'Riwayat diekspor ke: $path',
-                                ),
-                                backgroundColor: AppTheme.slateBlue,
-                              ),
-                            );
-                          }
-                        },
+                        tooltip: ref.tr('exportAllCsvTooltip'),
+                        onPressed: () => _exportAllCsv(locale),
                       ),
                     ],
                   ),
                   const SizedBox(height: 2),
-                  const Text(
-                    'Log audit mutu solder & rekam jejak latihan teknisi',
-                    style: TextStyle(
+                  Text(
+                    ref.tr('historySubtitle'),
+                    style: const TextStyle(
                       fontSize: 11.5,
                       color: AppTheme.textSecondary,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
 
                   // Search Box
                   Container(
@@ -116,9 +129,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                           child: TextField(
                             controller: _searchController,
                             style: const TextStyle(fontSize: 12.5, color: AppTheme.textPrimary),
-                            decoration: const InputDecoration(
-                              hintText: 'Cari kode QC, jenis papan (SMD, Umum), atau catatan...',
-                              hintStyle: TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
+                            decoration: InputDecoration(
+                              hintText: ref.tr('searchHistoryHint'),
+                              hintStyle: const TextStyle(fontSize: 12.5, color: AppTheme.textMuted),
                               border: InputBorder.none,
                               isDense: true,
                               contentPadding: EdgeInsets.zero,
@@ -143,18 +156,18 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  // Filter Pills (Semua, Lulus, Tinjau, Rework)
+                  // Filter Pills
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _buildFilterPill('ALL', 'Semua', currentFilter),
+                        _buildFilterPill('ALL', ref.tr('filterAll'), currentFilter),
                         const SizedBox(width: 8),
-                        _buildFilterPill('PASS', 'Lulus', currentFilter),
+                        _buildFilterPill('PASS', ref.tr('passLabel'), currentFilter),
                         const SizedBox(width: 8),
-                        _buildFilterPill('UNCERTAIN', 'Tinjau', currentFilter),
+                        _buildFilterPill('UNCERTAIN', ref.tr('reviewLabel'), currentFilter),
                         const SizedBox(width: 8),
-                        _buildFilterPill('FAIL', 'Rework', currentFilter),
+                        _buildFilterPill('FAIL', ref.tr('failLabel'), currentFilter),
                       ],
                     ),
                   ),
@@ -162,16 +175,16 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               ),
             ),
 
-            // Daftar List Riwayat
+            // History List
             Expanded(
               child: historyAsync.when(
                 data: (inspections) {
-                  // Filter berdasarkan teks pencarian
                   var filtered = inspections;
                   if (_searchQuery.isNotEmpty) {
                     filtered = filtered.where((item) {
                       final matchCode = item.inspectionCode.toLowerCase().contains(_searchQuery);
-                      final matchBoard = item.boardName.toLowerCase().contains(_searchQuery) ||
+                      final matchBoard = item.boardNameFor('en').toLowerCase().contains(_searchQuery) ||
+                          item.boardNameFor('id').toLowerCase().contains(_searchQuery) ||
                           item.boardType.toLowerCase().contains(_searchQuery);
                       final matchNotes = (item.notes ?? '').toLowerCase().contains(_searchQuery);
                       return matchCode || matchBoard || matchNotes;
@@ -180,15 +193,20 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
                   if (filtered.isEmpty) {
                     return Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: EdgeInsets.fromLTRB(24, 16, 24, 120 + bottomInset),
                       child: Center(
                         child: SoldyCoachBanner(
                           mood: SoldyMood.idle,
-                          badge: 'RIWAYAT KOSONG',
+                          badge: ref.tr('emptyHistoryBadge'),
+                          locale: locale,
                           messages: [
                             _searchQuery.isNotEmpty
-                                ? 'Tidak ditemukan log untuk "$_searchQuery". Coba kata kunci lain atau bersihkan pencarian.'
-                                : 'Belum ada sesi QC tersimpan. Ketuk tombol Kamera untuk mulai memeriksa papan PCB bersama Soldy.',
+                                ? (isId
+                                    ? 'Tidak ditemukan log untuk "$_searchQuery". Coba kata kunci lain atau bersihkan pencarian.'
+                                    : 'No inspection records matched "$_searchQuery". Try another keyword or clear the search.')
+                                : (isId
+                                    ? 'Belum ada sesi QC tersimpan. Ketuk tombol Kamera untuk mulai memeriksa papan PCB bersama Soldy.'
+                                    : 'No saved inspections yet. Tap the Camera button below to start scanning a PCB with Soldy.'),
                           ],
                         ),
                       ),
@@ -196,11 +214,14 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   }
 
                   return ListView.separated(
-                    padding: const EdgeInsets.only(left: 20, right: 20, top: 6, bottom: 100),
+                    padding: EdgeInsets.only(left: 20, right: 20, top: 6, bottom: 120 + bottomInset),
                     itemCount: filtered.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
                       final item = filtered[index];
+                      final summaryLine = isId
+                          ? '${item.totalJoints} Titik • ${item.passCount} Optimal • ${item.failCount} Perlu Rework'
+                          : '${item.totalJoints} Joints • ${item.passCount} Pass • ${item.failCount} Rework';
                       return FadeSlideIn(
                         index: index % 8,
                         child: Dismissible(
@@ -217,27 +238,37 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             child: const Icon(Icons.delete_outline_rounded, color: AppTheme.failRed),
                           ),
                           confirmDismiss: (_) async {
-                            return await showDialog(
+                            return await showDialog<bool>(
                               context: context,
                               builder: (ctx) => AlertDialog(
                                 backgroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                title: const Text('Hapus Riwayat?', style: TextStyle(fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark)),
-                                content: Text('Hapus pemeriksaan #${item.inspectionCode} beserta foto buktinya?'),
+                                title: Text(
+                                  ref.tr('deleteHistoryTitle'),
+                                  style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+                                ),
+                                content: Text(
+                                  isId
+                                      ? 'Hapus pemeriksaan #${item.inspectionCode} beserta foto buktinya?'
+                                      : 'Delete inspection #${item.inspectionCode} and its evidence photos?',
+                                ),
                                 actions: [
-                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: Text(ref.tr('cancel')),
+                                  ),
                                   ElevatedButton(
                                     onPressed: () => Navigator.pop(ctx, true),
                                     style: ElevatedButton.styleFrom(backgroundColor: AppTheme.failRed),
-                                    child: const Text('Hapus', style: TextStyle(color: Colors.white)),
+                                    child: Text(ref.tr('delete'), style: const TextStyle(color: Colors.white)),
                                   ),
                                 ],
                               ),
                             );
                           },
-                          onDismissed: (_) {
+                          onDismissed: (_) async {
                             if (item.id != null) {
-                              ref.read(repositoryProvider).deleteInspection(item.id!);
+                              await ref.read(repositoryProvider).deleteInspection(item.id!);
                               ref.invalidate(statisticsProvider);
                               ref.invalidate(inspectionsListProvider);
                               ref.invalidate(yieldTrendProvider);
@@ -268,7 +299,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                           children: [
                                             Expanded(
                                               child: Text(
-                                                '#${item.inspectionCode} • ${item.boardName}',
+                                                '#${item.inspectionCode} • ${item.boardNameFor(locale)}',
                                                 style: const TextStyle(
                                                   fontSize: 13,
                                                   fontWeight: FontWeight.w800,
@@ -282,13 +313,13 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                             StatusChip(
                                               status: item.overallStatus,
                                               fontSize: 10,
-                                              useIndonesian: true,
+                                              useIndonesian: isId,
                                             ),
                                           ],
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          '${item.totalJoints} Titik • ${item.passCount} Optimal • ${item.failCount} Perlu Rework',
+                                          summaryLine,
                                           style: const TextStyle(
                                             fontSize: 11.5,
                                             color: AppTheme.textPrimary,
@@ -317,7 +348,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   );
                 },
                 loading: () => const Center(child: CircularProgressIndicator(color: AppTheme.slateBlue)),
-                error: (err, _) => Center(child: Text('Gagal memuat: $err')),
+                error: (err, _) => Center(
+                  child: Text(isId ? 'Gagal memuat: $err' : 'Failed to load: $err'),
+                ),
               ),
             ),
           ],

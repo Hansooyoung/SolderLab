@@ -23,7 +23,7 @@
   - Processes Android `YUV_420_888` / `BGRA8888` preview frames using PCB mask plausibility filtering, 7-channel multi-scale integral proposals, neural gate verification, and sensor orientation projection ([solder_localizer_service.dart](lib/services/ai/solder_localizer_service.dart)).
   - Photo capture checks 4x4 top-quartile sharpness, brightness/glare bounds, PCA + 16-ray uncut wire rejection, and inference inside `Isolate.run(...)` ([image_quality_checker.dart](lib/core/utils/image_quality_checker.dart), [ai_inference_service.dart](lib/services/ai/ai_inference_service.dart)).
 - **App Workflow & Local Reporting**
-  - Indonesian (`id`, default) and English (`en`) UI localization, manual per-joint verification and override, SQLite v5 history and Pareto defect chart, temporary staging cleanup, and CSV/PDF report export.
+  - English (`en`, default) and Indonesian (`id`) UI localization, manual per-joint verification and override, SQLite v5 history and Pareto defect chart, temporary staging cleanup, and CSV/PDF report export.
 
 ---
 
@@ -38,17 +38,9 @@
     - Uji board penuh tersisih pada ambang `0.45` di 10 board `zhouyongbing`: recall titik `57/66` (`86.4%`), kecocokan kelas `51/57` (`89.5%`), false positive `0/300` pada PCB kosong tanpa solder (`9/454` pada tekstur DTD dalam mode capture).
 - **Pre-Scan Kamera Langsung & Pemeriksaan Optik**
   - Memproses frame pratinjau Android `YUV_420_888` / `BGRA8888` memakai filter masker PCB, proposal integral multi-skala 7-kanal, verifikasi gate neural, dan proyeksi orientasi sensor ([solder_localizer_service.dart](lib/services/ai/solder_localizer_service.dart)).
-  - Pemotretan memeriksa ketajaman kuartil atas 4x4, batas kecerahan/silau, penolakan kawat panjang via PCA + 16-ray, serta menjalankan inferensi di `Isolate.run(...)` ([image_quality_checker.dart](lib/core/utils/image_quality_checker.dart), [ai_inference_service.dart](lib/services/ai/ai_inference_service.dart)).
+  - Pemotretan memeriksa ketajaman kuartil atas 4x4, batas kecerahan/silau, penolakan kawat panjang via PCA + 16-ray, serta menjalankan inferensi di background isolate persisten ([image_quality_checker.dart](lib/core/utils/image_quality_checker.dart), [ai_inference_service.dart](lib/services/ai/ai_inference_service.dart)).
 - **Alur Aplikasi & Pelaporan Lokal**
-  - Lokalisasi UI Bahasa Indonesia (`id`, default) dan Inggris (`en`), koreksi manual per titik solder, riwayat SQLite v5 dengan grafik Pareto cacat, pembersihan berkas sementara, serta ekspor laporan CSV dan PDF.
-
----
-
-## Visual Preview / Pratinjau Visual
-
-| Splash & Soldy AI | Dashboard Beranda | Setup Meja QC | Kalibrasi Titik | Hasil Soldy AI | Statistik Pareto |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/preview/real_app_screenshots/01_splash_screen.png" width="130"/> | <img src="docs/preview/real_app_screenshots/02_dashboard_home.png" width="130"/> | <img src="docs/preview/real_app_screenshots/03_workstation_setup.png" width="130"/> | <img src="docs/preview/real_app_screenshots/04_joint_review_calibration.png" width="130"/> | <img src="docs/preview/real_app_screenshots/05_inspection_result_reject.png" width="130"/> | <img src="docs/preview/real_app_screenshots/07_statistics_analytics.png" width="130"/> |
+  - Lokalisasi UI Bahasa Inggris (`en`, default) dan Bahasa Indonesia (`id`), koreksi manual per titik solder, riwayat SQLite v5 dengan grafik Pareto cacat, pembersihan berkas sementara, serta ekspor laporan CSV dan PDF.
 
 ---
 
@@ -75,8 +67,7 @@
 │   └── models/             # Soldy-Net-V7 model weights, metadata, labels.txt
 ├── test/                   # Unit, widget, screenshot, isolate perf & PCB fixture tests
 ├── ai_training/            # Python feature extractor, dataset builder & training scripts
-├── design/                 # qc_solder_ui.figcraft UI/UX artboard source
-└── docs/                   # App screenshot renders
+└── design/                 # qc_solder_ui.figcraft UI/UX artboard source
 ```
 
 ---

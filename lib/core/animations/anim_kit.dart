@@ -358,16 +358,28 @@ class AnimatedSparkline extends StatelessWidget {
   final List<double> values; // 0..100
   final Color color;
   final double height;
+  final String locale;
 
-  const AnimatedSparkline({super.key, required this.values, this.color = AppTheme.slateBlue, this.height = 56});
+  const AnimatedSparkline({
+    super.key,
+    required this.values,
+    this.color = AppTheme.slateBlue,
+    this.height = 56,
+    this.locale = 'en',
+  });
 
   @override
   Widget build(BuildContext context) {
     if (values.length < 2) {
       return SizedBox(
         height: height,
-        child: const Center(
-          child: Text('Butuh minimal 2 hari data untuk tren', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+        child: Center(
+          child: Text(
+            locale == 'id'
+                ? 'Butuh minimal 2 hari data untuk tren'
+                : 'Need at least 2 days of data for trend',
+            style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+          ),
         ),
       );
     }

@@ -1,20 +1,27 @@
-import 'dart:developer' as developer;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../core/constants/app_constants.dart';
 
-/// Database Helper SQLite Lokal untuk QC Solder
+/// Database Helper SQLite Lokal untuk SolderLab
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
   static Future<Database>? _openingDatabase;
+  static int _openGeneration = 0;
   static String customDbName = AppConstants.dbName;
 
   AppDatabase._init();
 
   Future<Database> get database async {
-    if (_database != null) return _database!;
-    _openingDatabase ??= _initDB(customDbName).then((db) {
+    final existing = _database;
+    if (existing != null && existing.isOpen) return existing;
+    _database = null;
+    final int gen = _openGeneration;
+    _openingDatabase ??= _initDB(customDbName).then((db) async {
+      if (gen != _openGeneration) {
+        if (db.isOpen) await db.close();
+        throw StateError('Database closed while opening');
+      }
       _database = db;
       return db;
     }).whenComplete(() => _openingDatabase = null);
@@ -39,70 +46,68 @@ class AppDatabase {
     await db.execute('PRAGMA foreign_keys = ON');
   }
 
+  Future<void> _upsertModelInfo(Database db, Map<String, Object?> values) async {
+    await db.insert(
+      'model_information',
+      values,
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    await db.update(
+      'model_information',
+      values,
+      where: 'version = ?',
+      whereArgs: [values['version']],
+    );
+  }
+
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
-      try {
+      final cols = await db.rawQuery('PRAGMA table_info(inspections)');
+      final colNames = cols.map((r) => r['name'] as String?).toSet();
+      if (!colNames.contains('is_rework')) {
         await db.execute('ALTER TABLE inspections ADD COLUMN is_rework INTEGER NOT NULL DEFAULT 0');
-        await db.execute('ALTER TABLE inspections ADD COLUMN parent_inspection_id INTEGER REFERENCES inspections(id) ON DELETE SET NULL');
-        await db.execute('CREATE INDEX IF NOT EXISTS idx_inspections_rework ON inspections(parent_inspection_id)');
-      } catch (e, st) {
-        developer.log('Migrasi DB v1->v2 dilewati: $e', name: 'AppDatabase', stackTrace: st);
       }
+      if (!colNames.contains('parent_inspection_id')) {
+        await db.execute(
+          'ALTER TABLE inspections ADD COLUMN parent_inspection_id INTEGER REFERENCES inspections(id) ON DELETE SET NULL',
+        );
+      }
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_inspections_rework ON inspections(parent_inspection_id)');
     }
     if (oldVersion < 3) {
-      try {
-        await db.execute(
-          "UPDATE app_settings SET setting_value = '0.50' WHERE setting_key = 'confidence_threshold' AND setting_value IN ('0.70', '0.40')",
-        );
-      } catch (e, st) {
-        developer.log('Migrasi DB v2->v3 dilewati: $e', name: 'AppDatabase', stackTrace: st);
-      }
+      await db.execute(
+        "UPDATE app_settings SET setting_value = '0.50' WHERE setting_key = 'confidence_threshold' AND setting_value IN ('0.70', '0.40')",
+      );
     }
     if (oldVersion < 4) {
-      try {
-        await db.execute(
-          "UPDATE app_settings SET setting_value = 'Soldy-Net-V6' WHERE setting_key = 'active_model_version'",
-        );
-        await db.execute('UPDATE model_information SET is_active = 0');
-        await db.insert(
-          'model_information',
-          {
-            'model_name': 'Soldy-Net-V6',
-            'version': 'Soldy-Net-V6',
-            'model_path': 'assets/models/soldy_v6_model.json',
-            'input_dimensions': '32x32x3 (48 fitur Soldy AI V6)',
-            'training_date': '2026-11-25',
-            'model_checksum': 'soldy-v6-mlp-extratrees',
-            'is_active': 1,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } catch (e, st) {
-        developer.log('Migrasi DB v3->v4 dilewati: $e', name: 'AppDatabase', stackTrace: st);
-      }
+      await db.execute(
+        "UPDATE app_settings SET setting_value = 'Soldy-Net-V6' WHERE setting_key = 'active_model_version'",
+      );
+      await db.execute('UPDATE model_information SET is_active = 0');
+      await _upsertModelInfo(db, {
+        'model_name': 'Soldy-Net-V6',
+        'version': 'Soldy-Net-V6',
+        'model_path': 'embedded',
+        'input_dimensions': '32x32x3 (48 fitur Soldy AI V6)',
+        'training_date': '2026-11-25',
+        'model_checksum': 'soldy-v6-mlp-extratrees',
+        'is_active': 1,
+      });
     }
     if (oldVersion < 5) {
-      try {
-        await db.execute(
-          "UPDATE app_settings SET setting_value = 'Soldy-Net-V7' WHERE setting_key = 'active_model_version'",
-        );
-        await db.execute('UPDATE model_information SET is_active = 0');
-        await db.insert(
-          'model_information',
-          {
-            'model_name': 'Soldy-Net-V7',
-            'version': 'Soldy-Net-V7',
-            'model_path': 'assets/models/soldy_v7_model.json',
-            'input_dimensions': '32x32x3 (80 fitur Two-Head Soldy AI V7)',
-            'training_date': '2026-11-30',
-            'model_checksum': 'soldy-v7-twohead-mlp-extratrees',
-            'is_active': 1,
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      } catch (e, st) {
-        developer.log('Migrasi DB v4->v5 dilewati: $e', name: 'AppDatabase', stackTrace: st);
-      }
+      await db.execute(
+        "UPDATE app_settings SET setting_value = 'Soldy-Net-V7' WHERE setting_key = 'active_model_version'",
+      );
+      await db.execute('UPDATE model_information SET is_active = 0');
+      await _upsertModelInfo(db, {
+        'model_name': 'Soldy-Net-V7',
+        'version': 'Soldy-Net-V7',
+        'model_path': 'assets/models/soldy_v7_model.json',
+        'input_dimensions': '32x32x3 (80 fitur Two-Head Soldy AI V7)',
+        'training_date': '2026-11-30',
+        'model_checksum': 'soldy-v7-twohead-mlp-extratrees',
+        'is_active': 1,
+      });
     }
   }
 
@@ -269,11 +274,12 @@ class AppDatabase {
     await db.insert('app_settings', {'setting_key': 'blur_threshold', 'setting_value': '20.0'});
     await db.insert('app_settings', {'setting_key': 'detection_mode', 'setting_value': 'MULTI_JOINT'});
     await db.insert('app_settings', {'setting_key': 'active_model_version', 'setting_value': 'Soldy-Net-V7'});
-    await db.insert('app_settings', {'setting_key': 'operator_name', 'setting_value': 'Teknisi QC'});
-    await db.insert('app_settings', {'setting_key': 'app_locale', 'setting_value': 'id'});
+    await db.insert('app_settings', {'setting_key': 'operator_name', 'setting_value': 'QC Technician'});
+    await db.insert('app_settings', {'setting_key': 'app_locale', 'setting_value': 'en'});
   }
 
   Future<void> close() async {
+    _openGeneration++;
     final db = _database;
     _database = null;
     _openingDatabase = null;

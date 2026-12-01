@@ -3,13 +3,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:qc_solder/core/constants/app_constants.dart';
-import 'package:qc_solder/core/utils/image_quality_checker.dart';
-import 'package:qc_solder/data/database/app_database.dart';
-import 'package:qc_solder/data/repositories/inspection_repository.dart';
-import 'package:qc_solder/services/ai/ai_inference_service.dart';
-import 'package:qc_solder/services/ai/solder_localizer_service.dart';
-import 'package:qc_solder/services/ai/solder_model_engine.dart';
+import 'package:solderlab/core/constants/app_constants.dart';
+import 'package:solderlab/core/utils/image_quality_checker.dart';
+import 'package:solderlab/data/database/app_database.dart';
+import 'package:solderlab/data/repositories/inspection_repository.dart';
+import 'package:solderlab/services/ai/ai_inference_service.dart';
+import 'package:solderlab/services/ai/solder_localizer_service.dart';
+import 'package:solderlab/services/ai/solder_model_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

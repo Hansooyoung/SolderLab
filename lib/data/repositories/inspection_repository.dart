@@ -1,7 +1,9 @@
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import '../../core/constants/app_constants.dart';
 import '../database/app_database.dart';
 import '../models/defect_type_model.dart';
 import '../models/inspection_joint_model.dart';
@@ -28,12 +30,21 @@ class QCStatistics {
   });
 }
 
-/// Repository Pengelolaan Data Inspeksi QC Solder
+/// Repository Pengelolaan Data Inspeksi SolderLab
 class InspectionRepository {
   final AppDatabase _dbProvider;
 
   InspectionRepository({AppDatabase? dbProvider})
       : _dbProvider = dbProvider ?? AppDatabase.instance;
+
+  static const List<String> _knownBoardCodes = [
+    AppConstants.boardGeneralPcb,
+    AppConstants.boardFlipFlopTht,
+    AppConstants.boardHeaderConnector,
+    AppConstants.boardIcSocket,
+    AppConstants.boardSmdMixed,
+    AppConstants.boardCustom,
+  ];
 
   /// Simpan Sesi Inspeksi Beserta Rincian Seluruh Titik Sambungan (Atomic Transaction)
   /// Menyalin citra dari staging/cache sementara ke direktori permanen hanya saat dikomit
@@ -42,6 +53,8 @@ class InspectionRepository {
 
     String permanentImagePath = inspection.imagePath;
     final List<InspectionJointModel> permanentJoints = [];
+    final List<String> copiedPermFiles = [];
+    final List<String> stagingSourceFiles = [];
 
     try {
       final appDir = await getApplicationDocumentsDirectory();
@@ -51,24 +64,34 @@ class InspectionRepository {
       }
 
       // Salin foto utama beranotasi ke dokumen permanen jika berada di staging/temp
-      final origMainFile = File(inspection.imagePath);
-      if (await origMainFile.exists()) {
-        final targetPath = '${permDir.path}/full_${inspection.inspectionCode}.jpg';
-        if (origMainFile.path != targetPath) {
-          await origMainFile.copy(targetPath);
-          permanentImagePath = targetPath;
+      if (inspection.imagePath.isNotEmpty) {
+        final origMainFile = File(inspection.imagePath);
+        if (await origMainFile.exists()) {
+          final targetPath = '${permDir.path}/full_${inspection.inspectionCode}.jpg';
+          if (origMainFile.path != targetPath) {
+            await origMainFile.copy(targetPath);
+            copiedPermFiles.add(targetPath);
+            if (p.basename(p.dirname(origMainFile.path)) == 'qc_staging') {
+              stagingSourceFiles.add(origMainFile.path);
+            }
+            permanentImagePath = targetPath;
+          }
         }
       }
 
       // Salin thumbnail crop tiap titik solder
       for (final joint in inspection.joints) {
         String? permCropPath = joint.cropImagePath;
-        if (joint.cropImagePath != null) {
+        if (joint.cropImagePath != null && joint.cropImagePath!.isNotEmpty) {
           final origCropFile = File(joint.cropImagePath!);
           if (await origCropFile.exists()) {
             final targetCrop = '${permDir.path}/crop_${inspection.inspectionCode}_j${joint.jointIndex}.jpg';
             if (origCropFile.path != targetCrop) {
               await origCropFile.copy(targetCrop);
+              copiedPermFiles.add(targetCrop);
+              if (p.basename(p.dirname(origCropFile.path)) == 'qc_staging') {
+                stagingSourceFiles.add(origCropFile.path);
+              }
               permCropPath = targetCrop;
             }
           }
@@ -76,57 +99,111 @@ class InspectionRepository {
         permanentJoints.add(joint.copyWith(cropImagePath: permCropPath));
       }
     } catch (e, st) {
-      // Fallback: path cache tetap dipakai, tetapi kegagalan salin dicatat (tidak lagi senyap)
       developer.log('Gagal menyalin citra ke penyimpanan permanen: $e', name: 'InspectionRepository', stackTrace: st);
     }
 
-    final inspectionToSave = permanentJoints.isNotEmpty
-        ? inspection.copyWith(imagePath: permanentImagePath, joints: permanentJoints)
-        : inspection;
+    final inspectionToSave = inspection.copyWith(
+      imagePath: permanentImagePath,
+      joints: permanentJoints,
+    );
 
-    return await db.transaction<int>((txn) async {
-      // 0. Pastikan versi model terdaftar (FK model_version -> model_information.version)
-      await txn.insert(
-        'model_information',
-        {
-          'model_name': inspectionToSave.modelVersion,
-          'version': inspectionToSave.modelVersion,
-          'model_path': 'embedded',
-          'input_dimensions': '64x64 (11 fitur fotometri)',
-          'training_date': DateTime.now().toIso8601String().substring(0, 10),
-          'model_checksum': 'n/a',
-          'is_active': 0,
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
-
-      // 1. Simpan Parent Inspection
-      final inspectionId = await txn.insert(
-        'inspections',
-        inspectionToSave.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-
-      // 2. Simpan Rincian Tiap Titik Solder
-      for (final joint in inspectionToSave.joints) {
-        final jointMap = joint.toMap();
-        jointMap['inspection_id'] = inspectionId;
+    late final int savedId;
+    try {
+      savedId = await db.transaction<int>((txn) async {
+        // 0. Pastikan versi model terdaftar (FK model_version -> model_information.version)
         await txn.insert(
-          'inspection_joints',
-          jointMap,
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          'model_information',
+          {
+            'model_name': inspectionToSave.modelVersion,
+            'version': inspectionToSave.modelVersion,
+            'model_path': 'embedded',
+            'input_dimensions': '32x32x3 (80 features Soldy-Net-V7)',
+            'training_date': DateTime.now().toIso8601String().substring(0, 10),
+            'model_checksum': 'n/a',
+            'is_active': 0,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
         );
-      }
 
-      return inspectionId;
-    });
+        // 1. Simpan Parent Inspection tanpa ConflictAlgorithm.replace agar FK/rework tidak terhapus diam-diam
+        int? existingId = inspectionToSave.id;
+        if (existingId == null) {
+          final existingRows = await txn.query(
+            'inspections',
+            columns: ['id'],
+            where: 'inspection_code = ?',
+            whereArgs: [inspectionToSave.inspectionCode],
+            limit: 1,
+          );
+          if (existingRows.isNotEmpty) {
+            existingId = existingRows.first['id'] as int;
+          }
+        }
+
+        final parentMap = inspectionToSave.toMap()..remove('id');
+        int? persistedId;
+        if (existingId != null) {
+          final updatedCount = await txn.update(
+            'inspections',
+            parentMap,
+            where: 'id = ?',
+            whereArgs: [existingId],
+          );
+          if (updatedCount > 0) {
+            await txn.delete(
+              'inspection_joints',
+              where: 'inspection_id = ?',
+              whereArgs: [existingId],
+            );
+            persistedId = existingId;
+          }
+        }
+        final int inspectionId = persistedId ??
+            await txn.insert(
+              'inspections',
+              parentMap,
+              conflictAlgorithm: ConflictAlgorithm.abort,
+            );
+
+        // 2. Simpan Rincian Tiap Titik Solder
+        for (final joint in inspectionToSave.joints) {
+          final jointMap = joint.toMap()..remove('id');
+          jointMap['inspection_id'] = inspectionId;
+          await txn.insert(
+            'inspection_joints',
+            jointMap,
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
+        }
+
+        return inspectionId;
+      });
+    } catch (e) {
+      for (final filePath in copiedPermFiles) {
+        try {
+          final f = File(filePath);
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+
+    // Bersihkan berkas staging sumber setelah transaksi DB sukses
+    for (final srcPath in stagingSourceFiles) {
+      try {
+        final f = File(srcPath);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+
+    return savedId;
   }
 
   /// Ambil Semua Riwayat Inspeksi dengan Filter & Pencarian (Optimasi Batch: Bebas N+1)
   Future<List<InspectionModel>> getInspections({
     String? resultFilter,
     String? searchQuery,
-    int limit = 50,
+    int? limit = 50,
     bool loadJoints = true,
   }) async {
     final db = await _dbProvider.database;
@@ -140,14 +217,33 @@ class InspectionRepository {
     }
 
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      final queryParam = '%${searchQuery.trim()}%';
-      const searchExpr = '(inspection_code LIKE ? OR board_type LIKE ? OR notes LIKE ?)';
+      final rawTrim = searchQuery.trim();
+      final lowerQ = rawTrim.toLowerCase();
+      final queryParam = '%$rawTrim%';
+
+      final matchedBoardCodes = _knownBoardCodes.where((code) {
+        final enLabel = AppConstants.boardLabel(code, locale: 'en').toLowerCase();
+        final idLabel = AppConstants.boardLabel(code, locale: 'id').toLowerCase();
+        return code.toLowerCase().contains(lowerQ) ||
+            enLabel.contains(lowerQ) ||
+            idLabel.contains(lowerQ);
+      }).toList();
+
+      String searchExpr = '(inspection_code LIKE ? OR board_type LIKE ? OR notes LIKE ?';
+      final searchArgs = <dynamic>[queryParam, queryParam, queryParam];
+      if (matchedBoardCodes.isNotEmpty) {
+        final inPlaceholders = List.filled(matchedBoardCodes.length, '?').join(',');
+        searchExpr += ' OR board_type IN ($inPlaceholders)';
+        searchArgs.addAll(matchedBoardCodes);
+      }
+      searchExpr += ')';
+
       if (whereClause.isNotEmpty) {
         whereClause += ' AND $searchExpr';
       } else {
         whereClause = searchExpr;
       }
-      whereArgs.addAll([queryParam, queryParam, queryParam]);
+      whereArgs.addAll(searchArgs);
     }
 
     final List<Map<String, dynamic>> records = await db.query(
@@ -248,13 +344,16 @@ class InspectionRepository {
     }).toList();
   }
 
-  /// Hapus Inspeksi Beserta File Gambarnya dari Disk
+  /// Hapus Inspeksi (DB terlebih dahulu, lalu bersihkan berkas disk bila terhapus)
   Future<void> deleteInspection(int id) async {
     final db = await _dbProvider.database;
-
     final inspection = await getInspectionById(id);
-    if (inspection != null) {
-      // Hapus file foto utama
+
+    final deleted = await db.delete('inspections', where: 'id = ?', whereArgs: [id]);
+    if (deleted <= 0 || inspection == null) return;
+
+    // Hapus file foto utama
+    if (inspection.imagePath.isNotEmpty) {
       try {
         final mainImg = File(inspection.imagePath);
         if (await mainImg.exists()) await mainImg.delete();
@@ -262,22 +361,20 @@ class InspectionRepository {
         developer.log('Gagal menghapus foto utama ${inspection.imagePath}: $e',
             name: 'InspectionRepository', stackTrace: st);
       }
+    }
 
-      // Hapus file crop titik solder
-      for (final joint in inspection.joints) {
-        if (joint.cropImagePath != null) {
-          try {
-            final cropImg = File(joint.cropImagePath!);
-            if (await cropImg.exists()) await cropImg.delete();
-          } catch (e, st) {
-            developer.log('Gagal menghapus crop ${joint.cropImagePath}: $e',
-                name: 'InspectionRepository', stackTrace: st);
-          }
+    // Hapus file crop titik solder
+    for (final joint in inspection.joints) {
+      if (joint.cropImagePath != null && joint.cropImagePath!.isNotEmpty) {
+        try {
+          final cropImg = File(joint.cropImagePath!);
+          if (await cropImg.exists()) await cropImg.delete();
+        } catch (e, st) {
+          developer.log('Gagal menghapus crop ${joint.cropImagePath}: $e',
+              name: 'InspectionRepository', stackTrace: st);
         }
       }
     }
-
-    await db.delete('inspections', where: 'id = ?', whereArgs: [id]);
   }
 
   /// Ambil Data Seluruh Taksonomi Cacat
@@ -319,11 +416,11 @@ class InspectionRepository {
       totalUncertain = (jointStats.first['total_uncertain'] as num?)?.toInt() ?? 0;
     }
 
-    // Breakdown per jenis defect D1-D5
+    // Breakdown per jenis defect D1-D5 (hanya hitung titik berstatus FAIL agar UNCERTAIN tidak menggembungkan Pareto)
     final defectCountsRaw = await db.rawQuery('''
       SELECT d.defect_code, COUNT(j.id) as count
       FROM defect_types d
-      LEFT JOIN inspection_joints j ON d.id = j.defect_type_id
+      LEFT JOIN inspection_joints j ON d.id = j.defect_type_id AND j.result = 'FAIL'
       WHERE d.quality_status = 'FAIL'
       GROUP BY d.defect_code
       ORDER BY count DESC

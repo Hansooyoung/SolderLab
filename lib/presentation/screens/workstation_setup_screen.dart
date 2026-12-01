@@ -1,44 +1,89 @@
 import 'package:flutter/material.dart';
-import '../../core/constants/app_constants.dart';
-import '../../core/theme/app_theme.dart';
-import 'camera_scan_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/animations/anim_kit.dart';
+import '../../core/constants/app_constants.dart';
+import '../../core/localization/locale_provider.dart';
+import '../../core/theme/app_theme.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
 import '../../features/shared/widgets/soldy_coach_banner.dart';
+import '../providers/inspection_providers.dart';
+import 'camera_scan_screen.dart';
+import 'permission_screen.dart';
 
 /// WorkstationSetupScreen: Layar Persiapan Meja Solder (Pre-Flight Diagnostics)
-class WorkstationSetupScreen extends StatefulWidget {
+class WorkstationSetupScreen extends ConsumerStatefulWidget {
   const WorkstationSetupScreen({super.key});
 
   @override
-  State<WorkstationSetupScreen> createState() => _WorkstationSetupScreenState();
+  ConsumerState<WorkstationSetupScreen> createState() => _WorkstationSetupScreenState();
 }
 
-class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
+class _WorkstationSetupScreenState extends ConsumerState<WorkstationSetupScreen> {
   bool _angleReady = true;
   bool _lightingReady = true;
   bool _lensClean = true;
   bool _pcbStable = true;
-  String _selectedBoard = 'Pemeriksaan Umum PCB (Through-Hole)';
+  String _selectedBoardCode = AppConstants.boardGeneralPcb;
 
-  static const Map<String, String> _boardTypeByOption = {
-    'Pemeriksaan Umum PCB (Through-Hole)': AppConstants.boardGeneralPcb,
-    'PCB SMD / Modul Campuran': AppConstants.boardSmdMixed,
-    'Header Pin & Konektor Modul': AppConstants.boardHeaderConnector,
-    'Soket IC & Rangkaian Komponen': AppConstants.boardIcSocket,
-    'Papan Sirkuit Kustom': AppConstants.boardCustom,
-  };
-
-  final List<String> _boardOptions = [
-    'Pemeriksaan Umum PCB (Through-Hole)',
-    'PCB SMD / Modul Campuran',
-    'Header Pin & Konektor Modul',
-    'Soket IC & Rangkaian Komponen',
-    'Papan Sirkuit Kustom',
+  static const List<String> _boardCodes = [
+    AppConstants.boardGeneralPcb,
+    AppConstants.boardSmdMixed,
+    AppConstants.boardHeaderConnector,
+    AppConstants.boardIcSocket,
+    AppConstants.boardCustom,
   ];
+
+  Future<void> _startInspection() async {
+    bool granted = true;
+    try {
+      granted = await ref.read(repositoryProvider).isPermissionGranted();
+    } catch (_) {
+      granted = true;
+    }
+
+    if (!granted && mounted) {
+      final ok = await Navigator.push<bool>(
+        context,
+        SolderPageRoute(builder: (_) => const PermissionScreen(returnResultOnGrant: true)),
+      );
+      if (ok != true || !mounted) return;
+    }
+
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      SolderPageRoute(
+        builder: (_) => CameraScanScreen(boardType: _selectedBoardCode),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final locale = ref.watch(localeProvider);
+    final isId = locale == 'id';
+    final allReady = _angleReady && _lightingReady && _lensClean && _pcbStable;
+
+    final coachMessages = allReady
+        ? (isId
+            ? const [
+                'Semua kondisi optik optimal! Soldy akan memindai titik timah dan otomatis menyaring kaki komponen yang belum terpotong.',
+                'Tip: Jika papan kecil, dekatkan kamera secukupnya agar solder cone terlihat kontras terhadap warna PCB.',
+              ]
+            : const [
+                'All optical checks look great! Soldy scans solder joints and filters out uncut component leads automatically.',
+                'Tip: For small boards, move slightly closer so solder cones stand out cleanly against the solder mask.',
+              ])
+        : (isId
+            ? const [
+                'Beberapa syarat optik belum dicentang. Pastikan lensa tegak lurus 90° dan pencahayaan bebas silau agar evaluasi maksimal.',
+                'Latar meja yang tenang dan stabil membantu Soldy memisahkan papan PCB dari bayangan.',
+              ]
+            : const [
+                'Some optical checks are unchecked. Keep the lens perpendicular (90°) under glare-free lighting for best accuracy.',
+                'A clean, steady desk background helps Soldy isolate PCB solder joints reliably.',
+              ]);
+
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
       appBar: AppBar(
@@ -48,9 +93,9 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
           icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.slateBlue),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
-          'Persiapan Meja Solder',
-          style: TextStyle(
+        title: Text(
+          ref.tr('workstationSetupTitle'),
+          style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
             color: AppTheme.slateBlueDark,
@@ -62,35 +107,73 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
           children: [
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                 children: [
-                  // Panduan Interaktif Soldy sebelum Membidik
                   FadeSlideIn(
                     index: 0,
                     child: SoldyCoachBanner(
-                      mood: (_angleReady && _lightingReady && _lensClean && _pcbStable)
-                          ? SoldyMood.happy
-                          : SoldyMood.warning,
-                      badge: 'PANDUAN SOLDY SEBELUM MEMBIDIK',
-                      messages: (_angleReady && _lightingReady && _lensClean && _pcbStable)
-                          ? const [
-                              'Semua kondisi optik optimal! Soldy akan memindai titik timah dan otomatis menyaring kaki komponen yang belum terpotong.',
-                              'Tip: Jika papan kecil, dekatkan kamera secukupnya agar solder cone terlihat kontras terhadap warna PCB.',
-                            ]
-                          : const [
-                              'Beberapa syarat optik belum dicentang. Pastikan lensa tegak lurus 90° dan pencahayaan bebas silau agar evaluasi maksimal.',
-                              'Latar meja yang tenang dan stabil membantu Soldy memisahkan papan PCB dari bayangan.',
-                            ],
+                      mood: allReady ? SoldyMood.happy : SoldyMood.warning,
+                      badge: ref.tr('soldyPrescanBadge'),
+                      locale: locale,
+                      messages: coachMessages,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
 
-                  // Pilihan Modul PCB
-                  const FadeSlideIn(
+                  // PCB Module Selector
+                  FadeSlideIn(
                     index: 1,
                     child: Text(
-                      'PILIHAN MODUL PCB',
-                      style: TextStyle(
+                      ref.tr('pcbModuleType'),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.slateBlue,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  FadeSlideIn(
+                    index: 1,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                      decoration: AppTheme.cardDecoration(),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _selectedBoardCode,
+                          isExpanded: true,
+                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.slateBlue),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppTheme.textPrimary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          items: _boardCodes.map((code) {
+                            return DropdownMenuItem<String>(
+                              value: code,
+                              child: Text(
+                                AppConstants.boardLabel(code, locale: locale),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) setState(() => _selectedBoardCode = val);
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // 4 Checklist Cards
+                  FadeSlideIn(
+                    index: 2,
+                    child: Text(
+                      ref.tr('angleLightingChecklist'),
+                      style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                         color: AppTheme.slateBlue,
@@ -99,123 +182,69 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  FadeSlideIn(
-                    index: 1,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                      decoration: AppTheme.cardDecoration(),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _selectedBoard,
-                          isExpanded: true,
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppTheme.slateBlue),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppTheme.textPrimary,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          items: _boardOptions.map((opt) {
-                            return DropdownMenuItem<String>(
-                              value: opt,
-                              child: Text(opt),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) setState(() => _selectedBoard = val);
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // 4 Checklist Cards
-                  const FadeSlideIn(
-                    index: 2,
-                    child: Text(
-                      'CHECKLIST SUDUT & PENCAHAYAAN',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.slateBlue,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
 
                   FadeSlideIn(
                     index: 2,
                     child: _buildChecklistCard(
-                      title: 'Sudut Kamera Tegak Lurus (90°)',
-                      description: 'Posisikan lensa tepat di atas papan PCB sejajar bidang permukaan solder.',
+                      title: ref.tr('checkAngleTitle'),
+                      description: ref.tr('checkAngleDesc'),
                       icon: Icons.crop_free_rounded,
                       isChecked: _angleReady,
                       onToggle: () => setState(() => _angleReady = !_angleReady),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
 
                   FadeSlideIn(
                     index: 3,
                     child: _buildChecklistCard(
-                      title: 'Pencahayaan Merata (Tanpa Silau)',
-                      description: 'Gunakan lampu meja putih netral, hindari bayangan tajam & pantulan kilau timah.',
+                      title: ref.tr('checkLightTitle'),
+                      description: ref.tr('checkLightDesc'),
                       icon: Icons.wb_sunny_outlined,
                       isChecked: _lightingReady,
                       onToggle: () => setState(() => _lightingReady = !_lightingReady),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
 
                   FadeSlideIn(
                     index: 4,
                     child: _buildChecklistCard(
-                      title: 'Lensa Bersih & Bebas Debu',
-                      description: 'Pastikan kaca kamera tidak terkena residu asap pasta flux solder.',
+                      title: ref.tr('checkLensTitle'),
+                      description: ref.tr('checkLensDesc'),
                       icon: Icons.cleaning_services_outlined,
                       isChecked: _lensClean,
                       onToggle: () => setState(() => _lensClean = !_lensClean),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
 
                   FadeSlideIn(
                     index: 5,
                     child: _buildChecklistCard(
-                      title: 'Papan Sirkuit Stabil & Rata',
-                      description: 'Letakkan PCB di atas holder / mat antistatis agar tidak goyang saat scan.',
+                      title: ref.tr('checkStableTitle'),
+                      description: ref.tr('checkStableDesc'),
                       icon: Icons.layers_outlined,
                       isChecked: _pcbStable,
                       onToggle: () => setState(() => _pcbStable = !_pcbStable),
                     ),
                   ),
-                  const SizedBox(height: 16),
                 ],
               ),
             ),
 
             // Bottom Action Bar
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 border: Border(top: BorderSide(color: AppTheme.softSkyBorder, width: 1)),
               ),
               child: PressableScale(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    SolderPageRoute(
-                      builder: (_) => CameraScanScreen(
-                        boardType: _boardTypeByOption[_selectedBoard] ?? AppConstants.boardGeneralPcb,
-                      ),
-                    ),
-                  );
-                },
+                onTap: _startInspection,
                 child: Container(
                   width: double.infinity,
-                  height: 52,
+                  height: 50,
                   decoration: BoxDecoration(
                     color: AppTheme.slateBlue,
                     borderRadius: BorderRadius.circular(16),
@@ -228,14 +257,14 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
                     ],
                   ),
                   alignment: Alignment.center,
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Flexible(
                         child: Text(
-                          'Mulai Pemeriksaan Solder',
-                          style: TextStyle(
+                          ref.tr('startSolderInspection'),
+                          style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 0.3,
@@ -245,8 +274,8 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      SizedBox(width: 8),
-                      Icon(Icons.arrow_forward_rounded, size: 20, color: Colors.white),
+                      const SizedBox(width: 8),
+                      const Icon(Icons.arrow_forward_rounded, size: 20, color: Colors.white),
                     ],
                   ),
                 ),
@@ -270,7 +299,7 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         decoration: AppTheme.cardDecoration(
           borderColor: isChecked ? AppTheme.slateBlue.withValues(alpha: 0.45) : AppTheme.softSkyBorder,
         ),
@@ -287,7 +316,7 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
               child: Icon(
                 icon,
                 color: isChecked ? AppTheme.slateBlue : Colors.grey.shade500,
-                size: 20,
+                size: 19,
               ),
             ),
             const SizedBox(width: 12),
@@ -303,7 +332,7 @@ class _WorkstationSetupScreenState extends State<WorkstationSetupScreen> {
                       color: AppTheme.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     description,
                     style: const TextStyle(

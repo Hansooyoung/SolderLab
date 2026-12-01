@@ -2,7 +2,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:qc_solder/services/ai/solder_localizer_service.dart';
+import 'package:solderlab/services/ai/solder_localizer_service.dart';
 
 void main() {
   test('REAL IMAGE TEST: Detect Solder Joints on Clean Open-Source PCB Fixtures', () async {

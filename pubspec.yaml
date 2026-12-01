@@ -1,5 +1,5 @@
-name: qc_solder
-description: "SolderLab QC - Asisten Inspeksi Mutu Solder PCB Bertenaga Soldy AI On-Device."
+name: solderlab
+description: "SolderLab - Offline PCB solder joint inspection app with on-device ML inference."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev

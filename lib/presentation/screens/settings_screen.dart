@@ -7,7 +7,9 @@ import '../../core/constants/app_constants.dart';
 import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
+import '../../services/export/export_service.dart';
 import '../providers/inspection_providers.dart';
+import 'permission_screen.dart';
 
 /// SettingsScreen: Layar Pengaturan & Profil SolderLab
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -20,7 +22,8 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   double _confidenceThreshold = AppConstants.defaultConfidenceThreshold;
   double _blurThreshold = AppConstants.defaultBlurThreshold;
-  String _operatorName = 'Teknisi QC';
+  String _operatorName = 'QC Technician';
+  bool _cameraPermGranted = true;
   int _stagingFileCount = 0;
   double _stagingSizeMb = 0.0;
   bool _isClearingCache = false;
@@ -35,24 +38,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _measureStagingCache() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final stagingDir = Directory('${dir.path}/qc_staging');
-      if (!await stagingDir.exists()) {
-        if (mounted) {
-          setState(() {
-            _stagingFileCount = 0;
-            _stagingSizeMb = 0.0;
-          });
-        }
-        return;
-      }
       int count = 0;
       int totalBytes = 0;
-      await for (final entity in stagingDir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          count++;
-          totalBytes += await entity.length();
+
+      for (final subDirName in const ['qc_staging', 'exports']) {
+        final subDir = Directory('${dir.path}/$subDirName');
+        if (await subDir.exists()) {
+          await for (final entity in subDir.list(recursive: true, followLinks: false)) {
+            if (entity is File) {
+              count++;
+              totalBytes += await entity.length();
+            }
+          }
         }
       }
+
       if (mounted) {
         setState(() {
           _stagingFileCount = count;
@@ -60,13 +60,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         });
       }
     } catch (e, st) {
-      developer.log('Gagal menghitung cache qc_staging: $e', name: 'SettingsScreen', stackTrace: st);
+      developer.log('Gagal menghitung cache lokal: $e', name: 'SettingsScreen', stackTrace: st);
     }
   }
 
   Future<void> _clearStagingCache() async {
     if (_isClearingCache) return;
     setState(() => _isClearingCache = true);
+    final isId = ref.read(localeProvider) == 'id';
     int clearedCount = 0;
     try {
       final dir = await getApplicationDocumentsDirectory();
@@ -79,8 +80,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           }
         }
       }
+      clearedCount += await ExportService.clearExports();
     } catch (e, st) {
-      developer.log('Gagal membersihkan cache qc_staging: $e', name: 'SettingsScreen', stackTrace: st);
+      developer.log('Gagal membersihkan cache lokal: $e', name: 'SettingsScreen', stackTrace: st);
     }
     await _measureStagingCache();
     if (mounted) {
@@ -89,8 +91,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SnackBar(
           content: Text(
             clearedCount > 0
-                ? 'Membersihkan $clearedCount berkas sementara dari penyimpanan lokal.'
-                : 'Penyimpanan staging sudah bersih.',
+                ? (isId
+                    ? 'Membersihkan $clearedCount berkas sementara & ekspor dari penyimpanan lokal.'
+                    : 'Cleared $clearedCount temporary staging & export file(s) from local storage.')
+                : (isId ? 'Penyimpanan sementara sudah bersih.' : 'Local temporary storage is already clean.'),
           ),
           backgroundColor: AppTheme.slateBlue,
         ),
@@ -102,12 +106,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final repo = ref.read(repositoryProvider);
     final conf = await repo.getDoubleSetting('confidence_threshold', AppConstants.defaultConfidenceThreshold);
     final blur = await repo.getDoubleSetting('blur_threshold', AppConstants.defaultBlurThreshold);
-    final opName = await repo.getStringSetting('operator_name', 'Teknisi QC');
+    final opName = await repo.getStringSetting('operator_name', 'QC Technician');
+    final permGranted = await repo.isPermissionGranted();
     if (!mounted) return;
     setState(() {
       _confidenceThreshold = conf.clamp(0.20, 0.95);
       _blurThreshold = blur.clamp(10.0, 50.0);
       _operatorName = opName;
+      _cameraPermGranted = permGranted;
     });
   }
 
@@ -118,24 +124,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          'Nama Operator / Workstation',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+        title: Text(
+          ref.tr('operatorDialogTitle'),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
         ),
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Mis. Meja Perakitan 01',
-            border: OutlineInputBorder(),
+          decoration: InputDecoration(
+            hintText: ref.tr('operatorDialogHint'),
+            border: const OutlineInputBorder(),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ref.tr('cancel'))),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.slateBlue, foregroundColor: Colors.white),
-            child: const Text('Simpan'),
+            child: Text(ref.tr('save')),
           ),
         ],
       ),
@@ -150,6 +156,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final currentLocale = ref.watch(localeProvider);
+    final isId = currentLocale == 'id';
     final aiAsync = ref.watch(aiServiceProvider);
     final modelName = aiAsync.value?.modelEngine.metadata.modelName ?? AppConstants.defaultModelVersion;
     final initials = _operatorName
@@ -168,9 +175,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.slateBlue),
           onPressed: () => Navigator.pop(context),
         ),
-        title: const Text(
-          'Pengaturan & Profil',
-          style: TextStyle(
+        title: Text(
+          ref.tr('settingsTitle'),
+          style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w800,
             color: AppTheme.slateBlueDark,
@@ -184,7 +191,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: ListView(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                 children: [
-                  // 1. Profil Workstation & Model AI Aktif
+                  // 1. Workstation Profile & Active AI Engine
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: AppTheme.cardDecoration(),
@@ -222,9 +229,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              const Text(
-                                'Workstation QC Solder PCB (Offline)',
-                                style: TextStyle(
+                              Text(
+                                ref.tr('workstationRole'),
+                                style: const TextStyle(
                                   fontSize: 11,
                                   color: AppTheme.textSecondary,
                                 ),
@@ -245,7 +252,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.edit_outlined, size: 18, color: AppTheme.slateBlue),
-                          tooltip: 'Ubah Nama Workstation',
+                          tooltip: ref.tr('editWorkstationTooltip'),
                           onPressed: _editOperatorName,
                         ),
                       ],
@@ -253,10 +260,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 2. Pengaturan Bahasa
-                  const Text(
-                    'PENGATURAN BAHASA',
-                    style: TextStyle(
+                  // 2. Language Settings
+                  Text(
+                    ref.tr('languageSection'),
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.slateBlue,
@@ -269,27 +276,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     child: Column(
                       children: [
                         _buildRadioTile(
-                          title: 'Bahasa Indonesia (Aktif)',
-                          subtitle: 'Format resmi istilah teknis dan panduan IPC',
-                          isSelected: currentLocale == 'id',
-                          onTap: () => ref.read(localeProvider.notifier).setLocale('id'),
+                          title: ref.tr('englishOption'),
+                          subtitle: ref.tr('englishSubtitle'),
+                          isSelected: currentLocale == 'en',
+                          onTap: () => ref.read(localeProvider.notifier).setLocale('en'),
                         ),
                         const Divider(height: 1),
                         _buildRadioTile(
-                          title: 'English',
-                          subtitle: 'International Technical Standard format',
-                          isSelected: currentLocale == 'en',
-                          onTap: () => ref.read(localeProvider.notifier).setLocale('en'),
+                          title: ref.tr('indonesianOption'),
+                          subtitle: ref.tr('indonesianSubtitle'),
+                          isSelected: currentLocale == 'id',
+                          onTap: () => ref.read(localeProvider.notifier).setLocale('id'),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 16),
 
-                  // 3. Parameter Mesin AI
-                  const Text(
-                    'PARAMETER DETEKSI AI ON-DEVICE',
-                    style: TextStyle(
+                  // 3. AI Parameters
+                  Text(
+                    ref.tr('aiParamsSection'),
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.slateBlue,
@@ -306,10 +313,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'Ambang Keyakinan (Confidence)',
-                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                            Expanded(
+                              child: Text(
+                                ref.tr('confidenceLabel'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               '${(_confidenceThreshold * 100).toInt()}%',
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.slateBlue),
@@ -335,10 +347,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'Ambang Ketajaman (Laplacian Blur)',
-                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                            Expanded(
+                              child: Text(
+                                ref.tr('blurLabel'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               _blurThreshold.toStringAsFixed(1),
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.slateBlue),
@@ -365,10 +382,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 4. Penyimpanan Staging & Diagnostik
-                  const Text(
-                    'PENYIMPANAN & CACHE LOKAL',
-                    style: TextStyle(
+                  // 4. Local Staging & Export Cache
+                  Text(
+                    ref.tr('storageSection'),
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.slateBlue,
@@ -392,7 +409,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Cache Berkas Staging ($_stagingFileCount item)',
+                                isId
+                                    ? 'Cache Staging & Ekspor ($_stagingFileCount item)'
+                                    : 'Staging & Export Cache ($_stagingFileCount items)',
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
@@ -401,7 +420,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Terpakai ${_stagingSizeMb.toStringAsFixed(2)} MB di perangkat lokal',
+                                isId
+                                    ? 'Terpakai ${_stagingSizeMb.toStringAsFixed(2)} MB di perangkat lokal'
+                                    : 'Using ${_stagingSizeMb.toStringAsFixed(2)} MB on local storage',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   color: AppTheme.textSecondary,
@@ -420,7 +441,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
                           child: Text(
-                            _isClearingCache ? 'Proses...' : 'Bersihkan',
+                            _isClearingCache ? ref.tr('processingBtn') : ref.tr('clearBtn'),
                             style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                           ),
                         ),
@@ -429,10 +450,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 5. Izin Akses Perangkat
-                  const Text(
-                    'IZIN AKSES PERANGKAT',
-                    style: TextStyle(
+                  // 5. Device Permissions
+                  Text(
+                    ref.tr('permissionsSection'),
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.slateBlue,
@@ -444,16 +465,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     decoration: AppTheme.cardDecoration(),
                     child: Column(
                       children: [
-                        _buildPermissionItem(
-                          icon: Icons.camera_alt_outlined,
-                          title: 'Kamera Optik Makro',
-                          status: 'Diizinkan',
+                        InkWell(
+                          onTap: () async {
+                            final ok = await Navigator.push<bool>(
+                              context,
+                              MaterialPageRoute(builder: (_) => const PermissionScreen(returnResultOnGrant: true)),
+                            );
+                            if (ok == true && mounted) {
+                              setState(() => _cameraPermGranted = true);
+                            }
+                          },
+                          child: _buildPermissionItem(
+                            icon: Icons.camera_alt_outlined,
+                            title: ref.tr('opticalMacroCam'),
+                            status: _cameraPermGranted ? ref.tr('permGranted') : ref.tr('permPending'),
+                          ),
                         ),
                         const Divider(height: 1),
                         _buildPermissionItem(
                           icon: Icons.folder_outlined,
-                          title: 'Penyimpanan & SQLite',
-                          status: 'Diizinkan',
+                          title: ref.tr('storageSqlite'),
+                          status: ref.tr('permGranted'),
                         ),
                       ],
                     ),
@@ -463,29 +495,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
 
-            // Footer Pinned di Bawah Sesuai Permintaan User
+            // Pinned Footer
             Container(
               padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 border: Border(top: BorderSide(color: AppTheme.softSkyBorder, width: 1)),
               ),
-              child: const Column(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'SolderLab v1.0 • Build 2026.11',
-                    style: TextStyle(
+                    'SolderLab v${AppConstants.appVersion} • Build 2026.12',
+                    style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
                       color: AppTheme.slateBlueDark,
                       letterSpacing: 0.2,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    'Sistem Kendali Mutu Solder Elektronika On-Device',
-                    style: TextStyle(
+                    ref.tr('settingsFooterSub'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
                       fontSize: 10.5,
                       color: AppTheme.textMuted,
                     ),
@@ -556,20 +589,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Icon(icon, color: AppTheme.slateBlue, size: 20),
-              const SizedBox(width: 12),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textPrimary,
+          Expanded(
+            child: Row(
+              children: [
+                Icon(icon, color: AppTheme.slateBlue, size: 20),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(

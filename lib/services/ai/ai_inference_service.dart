@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -20,6 +21,7 @@ import 'solder_model_engine.dart';
 /// Hasil prapemeriksaan tangkapan kamera + deteksi titik bebas kaki komponen di background Isolate.
 class CapturePrecheckResult {
   final bool isQualityPass;
+  final String qualityStatusCode;
   final String qualityMessage;
   final List<NormalizedBoundingBox> detectedBoxes;
   final int rawCandidatesCount;
@@ -29,6 +31,7 @@ class CapturePrecheckResult {
 
   const CapturePrecheckResult({
     required this.isQualityPass,
+    this.qualityStatusCode = 'OPTIMAL',
     required this.qualityMessage,
     required this.detectedBoxes,
     this.rawCandidatesCount = 0,
@@ -41,6 +44,7 @@ class CapturePrecheckResult {
 /// Hasil Lengkap Pipeline Inferensi Multi-Sambungan Solder pada Satu Papan PCB
 class MultiSolderInferenceResult {
   final bool isQualityPass;
+  final String qualityStatusCode;
   final String qualityMessage;
   final InspectionModel? inspection;
   final String? annotatedImagePath;
@@ -49,6 +53,7 @@ class MultiSolderInferenceResult {
 
   const MultiSolderInferenceResult({
     required this.isQualityPass,
+    this.qualityStatusCode = 'OPTIMAL',
     required this.qualityMessage,
     this.inspection,
     this.annotatedImagePath,
@@ -57,14 +62,266 @@ class MultiSolderInferenceResult {
   });
 }
 
-/// Service AI Inferensi Solder (`Soldy-Net-V7` + Background Isolate Execution)
+/// Worker Isolate persisten agar bobot Soldy-Net-V7 (~150k node) dimuat 1x di worker heap
+/// dan tidak pernah diserialisasi ulang tiap frame live atau scan foto.
+class SoldyBackgroundWorker {
+  final SolderModelMetadata metadata;
+  Isolate? _isolate;
+  ReceivePort? _hostPort;
+  SendPort? _workerPort;
+  Completer<void>? _readyCompleter;
+  int _nextReqId = 1;
+  bool _disposed = false;
+
+  final Map<int, ({Completer<dynamic> completer, void Function(int done, int total)? onProgress})> _pending = {};
+
+  SoldyBackgroundWorker({required this.metadata});
+
+  Future<void> _ensureStarted() async {
+    if (_disposed) throw StateError('SoldyBackgroundWorker is disposed');
+    if (_workerPort != null) return;
+    if (_readyCompleter != null) return _readyCompleter!.future;
+
+    final ready = Completer<void>();
+    _readyCompleter = ready;
+    final hostPort = ReceivePort();
+    _hostPort = hostPort;
+
+    hostPort.listen((dynamic message) {
+      if (message is SendPort) {
+        _workerPort = message;
+        if (!ready.isCompleted) ready.complete();
+        return;
+      }
+      if (message is Map) {
+        final int id = message['id'] as int;
+        final String type = message['type'] as String;
+        if (type == 'progress') {
+          _pending[id]?.onProgress?.call(message['done'] as int, message['total'] as int);
+        } else if (type == 'result') {
+          final entry = _pending.remove(id);
+          entry?.completer.complete(message['data']);
+        } else if (type == 'error') {
+          final entry = _pending.remove(id);
+          entry?.completer.completeError(StateError('${message['error']}'));
+        }
+      }
+    });
+
+    try {
+      _isolate = await Isolate.spawn(_workerEntryPoint, (hostPort.sendPort, metadata));
+      if (_disposed) {
+        await dispose();
+        throw StateError('SoldyBackgroundWorker disposed during startup');
+      }
+      await ready.future;
+    } catch (e) {
+      if (!ready.isCompleted) ready.completeError(e);
+      rethrow;
+    }
+  }
+
+  Future<LiveFrameAnalysis> analyzeLiveFrame({
+    required Uint8List yPlaneBytes,
+    required int width,
+    required int height,
+    required int bytesPerRow,
+    Uint8List? uPlaneBytes,
+    Uint8List? vPlaneBytes,
+    int? uvBytesPerRow,
+    int? uvPixelStride,
+    bool isBgra = false,
+    int maxJoints = AppConstants.maxJointsLivePreview,
+  }) async {
+    await _ensureStarted();
+    final int id = _nextReqId++;
+    final completer = Completer<dynamic>();
+    _pending[id] = (completer: completer, onProgress: null);
+
+    _workerPort!.send({
+      'id': id,
+      'cmd': 'live',
+      'y': TransferableTypedData.fromList([yPlaneBytes]),
+      'u': uPlaneBytes != null ? TransferableTypedData.fromList([uPlaneBytes]) : null,
+      'v': vPlaneBytes != null ? TransferableTypedData.fromList([vPlaneBytes]) : null,
+      'w': width,
+      'h': height,
+      'yStride': bytesPerRow,
+      'uvStride': uvBytesPerRow,
+      'uvPixelStride': uvPixelStride,
+      'isBgra': isBgra,
+      'maxJoints': maxJoints,
+    });
+
+    return (await completer.future) as LiveFrameAnalysis;
+  }
+
+  Future<CapturePrecheckResult> precheckAndDetectCapture({
+    required Uint8List rawBytes,
+    required String stagingDirPath,
+    double blurThreshold = AppConstants.defaultBlurThreshold,
+    String locale = 'en',
+  }) async {
+    await _ensureStarted();
+    final int id = _nextReqId++;
+    final completer = Completer<dynamic>();
+    _pending[id] = (completer: completer, onProgress: null);
+
+    _workerPort!.send({
+      'id': id,
+      'cmd': 'precheck',
+      'raw': TransferableTypedData.fromList([rawBytes]),
+      'stagingDir': stagingDirPath,
+      'blurThreshold': blurThreshold,
+      'locale': locale,
+    });
+
+    return (await completer.future) as CapturePrecheckResult;
+  }
+
+  Future<MultiSolderInferenceResult> processMultiJointInspection({
+    required Uint8List rawImageBytes,
+    required List<NormalizedBoundingBox> jointBoxes,
+    required String boardType,
+    required double confidenceThreshold,
+    required bool isRework,
+    int? parentInspectionId,
+    required double blurThreshold,
+    required String stagingDirPath,
+    required List<DefectTypeModel> defectTypes,
+    required String uuid,
+    required String nowIso,
+    required String dateTag,
+    List<bool>? manualBoxFlags,
+    String locale = 'en',
+    void Function(int done, int total)? onProgress,
+  }) async {
+    await _ensureStarted();
+    final int id = _nextReqId++;
+    final completer = Completer<dynamic>();
+    _pending[id] = (completer: completer, onProgress: onProgress);
+
+    _workerPort!.send({
+      'id': id,
+      'cmd': 'inspect',
+      'raw': TransferableTypedData.fromList([rawImageBytes]),
+      'boxes': jointBoxes,
+      'boardType': boardType,
+      'confidenceThreshold': confidenceThreshold,
+      'isRework': isRework,
+      'parentInspectionId': parentInspectionId,
+      'blurThreshold': blurThreshold,
+      'stagingDir': stagingDirPath,
+      'defectTypes': defectTypes,
+      'uuid': uuid,
+      'nowIso': nowIso,
+      'dateTag': dateTag,
+      'manualFlags': manualBoxFlags,
+      'locale': locale,
+    });
+
+    return (await completer.future) as MultiSolderInferenceResult;
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    final pendingList = _pending.values.toList();
+    _pending.clear();
+    for (final entry in pendingList) {
+      if (!entry.completer.isCompleted) {
+        entry.completer.completeError(StateError('SoldyBackgroundWorker disposed'));
+      }
+    }
+    _workerPort = null;
+    _hostPort?.close();
+    _hostPort = null;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+  }
+
+  static void _workerEntryPoint((SendPort, SolderModelMetadata) init) {
+    final SendPort hostPort = init.$1;
+    final SolderModelMetadata metadata = init.$2;
+    final SolderModelEngine engine = SolderModelEngine(metadata: metadata);
+    final ReceivePort workerRx = ReceivePort();
+    hostPort.send(workerRx.sendPort);
+
+    workerRx.listen((dynamic rawMsg) {
+      if (rawMsg is! Map) return;
+      final int id = rawMsg['id'] as int;
+      final String cmd = rawMsg['cmd'] as String;
+      try {
+        if (cmd == 'live') {
+          final y = (rawMsg['y'] as TransferableTypedData).materialize().asUint8List();
+          final uT = rawMsg['u'] as TransferableTypedData?;
+          final vT = rawMsg['v'] as TransferableTypedData?;
+          final res = SolderLocalizerService.analyzeLiveCameraFrame(
+            yPlaneBytes: y,
+            width: rawMsg['w'] as int,
+            height: rawMsg['h'] as int,
+            bytesPerRow: rawMsg['yStride'] as int,
+            uPlaneBytes: uT?.materialize().asUint8List(),
+            vPlaneBytes: vT?.materialize().asUint8List(),
+            uvBytesPerRow: rawMsg['uvStride'] as int?,
+            uvPixelStride: rawMsg['uvPixelStride'] as int?,
+            isBgra: rawMsg['isBgra'] as bool,
+            maxJoints: rawMsg['maxJoints'] as int,
+            modelEngine: engine,
+          );
+          hostPort.send({'id': id, 'type': 'result', 'data': res});
+        } else if (cmd == 'precheck') {
+          final raw = (rawMsg['raw'] as TransferableTypedData).materialize().asUint8List();
+          final res = AIInferenceService._executePrecheckSync(
+            rawBytes: raw,
+            stagingDirPath: rawMsg['stagingDir'] as String,
+            blurThreshold: rawMsg['blurThreshold'] as double,
+            metadata: metadata,
+            engine: engine,
+            locale: rawMsg['locale'] as String,
+          );
+          hostPort.send({'id': id, 'type': 'result', 'data': res});
+        } else if (cmd == 'inspect') {
+          final raw = (rawMsg['raw'] as TransferableTypedData).materialize().asUint8List();
+          final res = AIInferenceService._executePipelineSync(
+            rawImageBytes: raw,
+            jointBoxes: rawMsg['boxes'] as List<NormalizedBoundingBox>,
+            boardType: rawMsg['boardType'] as String,
+            confidenceThreshold: rawMsg['confidenceThreshold'] as double,
+            isRework: rawMsg['isRework'] as bool,
+            parentInspectionId: rawMsg['parentInspectionId'] as int?,
+            blurThreshold: rawMsg['blurThreshold'] as double,
+            stagingDirPath: rawMsg['stagingDir'] as String,
+            metadata: metadata,
+            engine: engine,
+            defectTypes: rawMsg['defectTypes'] as List<DefectTypeModel>,
+            uuid: rawMsg['uuid'] as String,
+            nowIso: rawMsg['nowIso'] as String,
+            dateTag: rawMsg['dateTag'] as String,
+            manualBoxFlags: rawMsg['manualFlags'] as List<bool>?,
+            locale: rawMsg['locale'] as String,
+            onProgress: (done, total) {
+              hostPort.send({'id': id, 'type': 'progress', 'done': done, 'total': total});
+            },
+          );
+          hostPort.send({'id': id, 'type': 'result', 'data': res});
+        }
+      } catch (e) {
+        hostPort.send({'id': id, 'type': 'error', 'error': e.toString()});
+      }
+    });
+  }
+}
+
+/// Service AI Inferensi Solder (`Soldy-Net-V7` + Persistent Background Isolate Execution)
 class AIInferenceService {
   final List<DefectTypeModel> defectTypes;
   final SolderModelEngine modelEngine;
+  final SoldyBackgroundWorker? worker;
 
   AIInferenceService({
     required this.defectTypes,
     SolderModelEngine? modelEngine,
+    this.worker,
   }) : modelEngine = modelEngine ?? SolderModelEngine(metadata: SolderModelMetadata.defaultEmbedded());
 
   /// Pra-analisis tangkapan kamera pada background Isolate:
@@ -74,87 +331,132 @@ class AIInferenceService {
     required String stagingDirPath,
     double blurThreshold = AppConstants.defaultBlurThreshold,
     SolderModelMetadata? metadata,
+    SoldyBackgroundWorker? worker,
+    String locale = 'en',
   }) async {
+    if (worker != null) {
+      return worker.precheckAndDetectCapture(
+        rawBytes: rawBytes,
+        stagingDirPath: stagingDirPath,
+        blurThreshold: blurThreshold,
+        locale: locale,
+      );
+    }
+
     return Isolate.run(() {
-      final sw = Stopwatch()..start();
-      final decoded = img.decodeImage(rawBytes);
-      if (decoded == null) {
-        return CapturePrecheckResult(
-          isQualityPass: false,
-          qualityMessage: 'Gagal membaca piksel citra kamera.',
-          detectedBoxes: const [],
-          detectLatencyMs: sw.elapsedMilliseconds,
-        );
-      }
-
-      final oriented = img.bakeOrientation(decoded);
-      final quality = ImageQualityChecker.evaluateImage(oriented, blurThreshold: blurThreshold);
-      if (!quality.isAcceptable) {
-        return CapturePrecheckResult(
-          isQualityPass: false,
-          qualityMessage: quality.message,
-          detectedBoxes: const [],
-          detectLatencyMs: sw.elapsedMilliseconds,
-        );
-      }
-
-      // Resample maks 1600px sisi panjang untuk menghindari decode ulang 12MP yang lambat
-      final longSide = math.max(oriented.width, oriented.height);
-      final img.Image working = longSide > 1600
-          ? img.copyResize(
-              oriented,
-              width: oriented.width >= oriented.height ? 1600 : (oriented.width * 1600 / longSide).round(),
-              height: oriented.height > oriented.width ? 1600 : (oriented.height * 1600 / longSide).round(),
-              interpolation: img.Interpolation.linear,
-            )
-          : oriented;
-
-      final stagingDir = Directory(stagingDirPath);
-      if (!stagingDir.existsSync()) stagingDir.createSync(recursive: true);
-      final optimizedPath = p.join(stagingDirPath, 'capture_opt_${DateTime.now().millisecondsSinceEpoch}.jpg');
-      File(optimizedPath).writeAsBytesSync(img.encodeJpg(working, quality: 90));
-
-      final rawBoxes = SolderLocalizerService.detectSolderJoints(working);
-      final keptBoxes = <NormalizedBoundingBox>[];
-      int filtered = 0;
-
-      if (metadata != null && (metadata.isV7 || metadata.isV6) && rawBoxes.isNotEmpty) {
-        final engine = SolderModelEngine(metadata: metadata);
-        final double gateThr = metadata.gateHead?.threshold ?? 0.52;
-        final List<(double, NormalizedBoundingBox)> scoredKept = [];
-        for (final box in rawBoxes) {
-          final crop = _cropWithContext(working, box, padRatio: 1.0);
-          final solderScore = engine.predictSolderGateScore(crop);
-          if (solderScore < gateThr) {
-            filtered++;
-          } else {
-            scoredKept.add((solderScore, box));
-          }
-        }
-        // Hilangkan duplikat overlap tinggi agar tiap titik solder muncul 1 box presisi
-        scoredKept.sort((a, b) => b.$1.compareTo(a.$1));
-        for (final item in scoredKept) {
-          final dup = keptBoxes.any((prev) => prev.calculateIoU(item.$2) > 0.42);
-          if (!dup) {
-            keptBoxes.add(item.$2);
-          } else {
-            filtered++;
-          }
-        }
-      } else {
-        keptBoxes.addAll(rawBoxes);
-      }
-
-      return CapturePrecheckResult(
-        isQualityPass: true,
-        qualityMessage: quality.message,
-        detectedBoxes: keptBoxes,
-        rawCandidatesCount: rawBoxes.length,
-        filteredNonSolderCount: filtered,
-        optimizedImagePath: optimizedPath,
-        detectLatencyMs: sw.elapsedMilliseconds,
+      return _executePrecheckSync(
+        rawBytes: rawBytes,
+        stagingDirPath: stagingDirPath,
+        blurThreshold: blurThreshold,
+        metadata: metadata,
+        locale: locale,
       );
     });
+  }
+
+  static img.Image _orientIfNeeded(img.Image decoded) {
+    if (decoded.exif.imageIfd.hasOrientation && decoded.exif.imageIfd.orientation != 1) {
+      return img.bakeOrientation(decoded);
+    }
+    return decoded;
+  }
+
+  static CapturePrecheckResult _executePrecheckSync({
+    required Uint8List rawBytes,
+    required String stagingDirPath,
+    required double blurThreshold,
+    SolderModelMetadata? metadata,
+    SolderModelEngine? engine,
+    String locale = 'en',
+  }) {
+    final sw = Stopwatch()..start();
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) {
+      return CapturePrecheckResult(
+        isQualityPass: false,
+        qualityStatusCode: 'INVALID_IMAGE',
+        qualityMessage: locale == 'id'
+            ? 'Gagal membaca piksel citra kamera.'
+            : 'Failed to decode camera image pixels.',
+        detectedBoxes: const [],
+        detectLatencyMs: sw.elapsedMilliseconds,
+      );
+    }
+
+    final oriented = _orientIfNeeded(decoded);
+    final quality = ImageQualityChecker.evaluateImage(
+      oriented,
+      blurThreshold: blurThreshold,
+      locale: locale,
+    );
+    if (!quality.isAcceptable) {
+      return CapturePrecheckResult(
+        isQualityPass: false,
+        qualityStatusCode: quality.statusCode,
+        qualityMessage: quality.message,
+        detectedBoxes: const [],
+        detectLatencyMs: sw.elapsedMilliseconds,
+      );
+    }
+
+    // Resample maks 1600px sisi panjang untuk menghindari decode ulang 12MP yang lambat
+    final longSide = math.max(oriented.width, oriented.height);
+    final img.Image working = longSide > 1600
+        ? img.copyResize(
+            oriented,
+            width: oriented.width >= oriented.height ? 1600 : (oriented.width * 1600 / longSide).round(),
+            height: oriented.height > oriented.width ? 1600 : (oriented.height * 1600 / longSide).round(),
+            interpolation: img.Interpolation.linear,
+          )
+        : oriented;
+
+    final stagingDir = Directory(stagingDirPath);
+    if (!stagingDir.existsSync()) stagingDir.createSync(recursive: true);
+    final optimizedPath = p.join(stagingDirPath, 'capture_opt_${DateTime.now().millisecondsSinceEpoch}.jpg');
+    File(optimizedPath).writeAsBytesSync(img.encodeJpg(working, quality: 90));
+
+    final rawBoxes = SolderLocalizerService.detectSolderJoints(working);
+    final keptBoxes = <NormalizedBoundingBox>[];
+    int filtered = 0;
+
+    final effectiveMeta = engine?.metadata ?? metadata;
+    if (effectiveMeta != null && (effectiveMeta.isV7 || effectiveMeta.isV6) && rawBoxes.isNotEmpty) {
+      final activeEngine = engine ?? SolderModelEngine(metadata: effectiveMeta);
+      final double gateThr = effectiveMeta.gateHead?.threshold ?? 0.45;
+      final List<(double, NormalizedBoundingBox)> scoredKept = [];
+      for (final box in rawBoxes) {
+        final crop = _cropWithContext(working, box, padRatio: 1.0);
+        final solderScore = activeEngine.predictSolderGateScore(crop);
+        if (solderScore < gateThr) {
+          filtered++;
+        } else {
+          scoredKept.add((solderScore, box));
+        }
+      }
+      // Hilangkan duplikat overlap tinggi agar tiap titik solder muncul 1 box presisi
+      scoredKept.sort((a, b) => b.$1.compareTo(a.$1));
+      for (final item in scoredKept) {
+        final dup = keptBoxes.any((prev) => prev.calculateIoU(item.$2) > 0.42);
+        if (!dup) {
+          keptBoxes.add(item.$2);
+        } else {
+          filtered++;
+        }
+      }
+    } else {
+      keptBoxes.addAll(rawBoxes);
+    }
+
+    return CapturePrecheckResult(
+      isQualityPass: true,
+      qualityStatusCode: quality.statusCode,
+      qualityMessage: quality.message,
+      detectedBoxes: keptBoxes,
+      rawCandidatesCount: rawBoxes.length,
+      filteredNonSolderCount: filtered,
+      optimizedImagePath: optimizedPath,
+      detectLatencyMs: sw.elapsedMilliseconds,
+    );
   }
 
   /// Wrapper kompatibel dengan pemanggilan antarmuka pemindaian
@@ -168,6 +470,7 @@ class AIInferenceService {
     double confidenceThreshold = AppConstants.defaultConfidenceThreshold,
     double blurThreshold = AppConstants.defaultBlurThreshold,
     List<bool>? manualBoxFlags,
+    String locale = 'en',
     void Function(int done, int total)? onProgress,
   }) {
     return processMultiJointInspection(
@@ -179,12 +482,12 @@ class AIInferenceService {
       confidenceThreshold: confidenceThreshold,
       blurThreshold: blurThreshold,
       manualBoxFlags: manualBoxFlags,
+      locale: locale,
       onProgress: onProgress,
     );
   }
 
-  /// Pipeline inspeksi penuh pada background Isolate (`Isolate.run`):
-  /// nol freeze pada UI thread & bebas decode ganda 12MP.
+  /// Pipeline inspeksi penuh pada background Isolate dengan streaming progres per-titik.
   Future<MultiSolderInferenceResult> processMultiJointInspection({
     required Uint8List rawImageBytes,
     required List<NormalizedBoundingBox> jointBoxes,
@@ -194,6 +497,7 @@ class AIInferenceService {
     int? parentInspectionId,
     double blurThreshold = AppConstants.defaultBlurThreshold,
     List<bool>? manualBoxFlags,
+    String locale = 'en',
     void Function(int done, int total)? onProgress,
   }) async {
     final appDir = await getApplicationDocumentsDirectory();
@@ -202,11 +506,13 @@ class AIInferenceService {
     final defectList = defectTypes;
     final uuid = const Uuid().v4();
     final now = DateTime.now();
+    final nowIso = now.toIso8601String();
+    final dateTag = DateFormat('yyyyMMdd').format(now);
 
     onProgress?.call(0, math.max(1, jointBoxes.length));
 
-    final result = await Isolate.run(() {
-      return _executePipelineSync(
+    if (worker != null) {
+      return worker!.processMultiJointInspection(
         rawImageBytes: rawImageBytes,
         jointBoxes: jointBoxes,
         boardType: boardType,
@@ -215,18 +521,111 @@ class AIInferenceService {
         parentInspectionId: parentInspectionId,
         blurThreshold: blurThreshold,
         stagingDirPath: stagingDir,
-        metadata: metadata,
         defectTypes: defectList,
         uuid: uuid,
-        nowIso: now.toIso8601String(),
-        dateTag: DateFormat('yyyyMMdd').format(now),
+        nowIso: nowIso,
+        dateTag: dateTag,
         manualBoxFlags: manualBoxFlags,
+        locale: locale,
+        onProgress: onProgress,
       );
+    }
+
+    // One-shot Isolate.spawn dengan ReceivePort untuk streaming progres nyata pada instance standalone
+    final rxPort = ReceivePort();
+    final completer = Completer<MultiSolderInferenceResult>();
+    Isolate? tempIsolate;
+
+    rxPort.listen((dynamic msg) {
+      if (msg is Map) {
+        final type = msg['type'] as String;
+        if (type == 'progress') {
+          onProgress?.call(msg['done'] as int, msg['total'] as int);
+        } else if (type == 'result') {
+          if (!completer.isCompleted) {
+            completer.complete(msg['data'] as MultiSolderInferenceResult);
+          }
+        } else if (type == 'error') {
+          if (!completer.isCompleted) {
+            completer.completeError(StateError('${msg['error']}'));
+          }
+        }
+      }
     });
 
-    final count = result.inspection?.totalJoints ?? jointBoxes.length;
-    onProgress?.call(count, math.max(1, count));
-    return result;
+    try {
+      tempIsolate = await Isolate.spawn(_oneShotInspectEntry, (
+        rxPort.sendPort,
+        TransferableTypedData.fromList([rawImageBytes]),
+        jointBoxes,
+        boardType,
+        confidenceThreshold,
+        isRework,
+        parentInspectionId,
+        blurThreshold,
+        stagingDir,
+        metadata,
+        defectList,
+        uuid,
+        nowIso,
+        dateTag,
+        manualBoxFlags,
+        locale,
+      ));
+      return await completer.future;
+    } finally {
+      rxPort.close();
+      tempIsolate?.kill(priority: Isolate.immediate);
+    }
+  }
+
+  static void _oneShotInspectEntry(
+    (
+      SendPort,
+      TransferableTypedData,
+      List<NormalizedBoundingBox>,
+      String,
+      double,
+      bool,
+      int?,
+      double,
+      String,
+      SolderModelMetadata,
+      List<DefectTypeModel>,
+      String,
+      String,
+      String,
+      List<bool>?,
+      String,
+    ) args,
+  ) {
+    final sendPort = args.$1;
+    try {
+      final rawBytes = args.$2.materialize().asUint8List();
+      final res = _executePipelineSync(
+        rawImageBytes: rawBytes,
+        jointBoxes: args.$3,
+        boardType: args.$4,
+        confidenceThreshold: args.$5,
+        isRework: args.$6,
+        parentInspectionId: args.$7,
+        blurThreshold: args.$8,
+        stagingDirPath: args.$9,
+        metadata: args.$10,
+        defectTypes: args.$11,
+        uuid: args.$12,
+        nowIso: args.$13,
+        dateTag: args.$14,
+        manualBoxFlags: args.$15,
+        locale: args.$16,
+        onProgress: (done, total) {
+          sendPort.send({'type': 'progress', 'done': done, 'total': total});
+        },
+      );
+      sendPort.send({'type': 'result', 'data': res});
+    } catch (e) {
+      sendPort.send({'type': 'error', 'error': e.toString()});
+    }
   }
 
   static MultiSolderInferenceResult _executePipelineSync({
@@ -239,11 +638,14 @@ class AIInferenceService {
     required double blurThreshold,
     required String stagingDirPath,
     required SolderModelMetadata metadata,
+    SolderModelEngine? engine,
     required List<DefectTypeModel> defectTypes,
     required String uuid,
     required String nowIso,
     required String dateTag,
     List<bool>? manualBoxFlags,
+    String locale = 'en',
+    void Function(int done, int total)? onProgress,
   }) {
     final stopwatch = Stopwatch()..start();
 
@@ -251,22 +653,30 @@ class AIInferenceService {
     if (decoded == null) {
       return MultiSolderInferenceResult(
         isQualityPass: false,
-        qualityMessage: 'Gagal mendekode piksel gambar.',
+        qualityStatusCode: 'INVALID_IMAGE',
+        qualityMessage: locale == 'id'
+            ? 'Gagal mendekode piksel gambar.'
+            : 'Failed to decode image pixels.',
         totalLatencyMs: stopwatch.elapsedMilliseconds,
       );
     }
 
-    final originalImage = img.bakeOrientation(decoded);
-    final qualityCheck = ImageQualityChecker.evaluateImage(originalImage, blurThreshold: blurThreshold);
+    final originalImage = _orientIfNeeded(decoded);
+    final qualityCheck = ImageQualityChecker.evaluateImage(
+      originalImage,
+      blurThreshold: blurThreshold,
+      locale: locale,
+    );
     if (!qualityCheck.isAcceptable) {
       return MultiSolderInferenceResult(
         isQualityPass: false,
+        qualityStatusCode: qualityCheck.statusCode,
         qualityMessage: qualityCheck.message,
         totalLatencyMs: stopwatch.elapsedMilliseconds,
       );
     }
 
-    final engine = SolderModelEngine(metadata: metadata);
+    final activeEngine = engine ?? SolderModelEngine(metadata: metadata);
     final stagingDir = Directory(stagingDirPath);
     if (!stagingDir.existsSync()) stagingDir.createSync(recursive: true);
 
@@ -295,11 +705,11 @@ class AIInferenceService {
       final bool isManual = manualBoxFlags != null && i < manualBoxFlags.length && manualBoxFlags[i];
 
       final cropPatch = _cropWithContext(originalImage, box, padRatio: 1.0);
-      final prediction = engine.predict(cropPatch, confidenceThreshold, boardType: boardType);
+      final prediction = activeEngine.predict(cropPatch, confidenceThreshold, boardType: boardType);
 
-      // Saring otomatis komponen non-solder / kaki kawat belum potong jika bukan titik manual pengguna
       if (!isManual && !prediction.isSolderJoint) {
         filteredNonSolderCount++;
+        onProgress?.call(i + 1, math.max(1, limit));
         continue;
       }
 
@@ -310,7 +720,6 @@ class AIInferenceService {
       String finalResult = prediction.result;
       int? finalDefectId = prediction.defectTypeId;
       if (!prediction.isSolderJoint && isManual) {
-        // Jika manual tetapi terdeteksi non-solder, tandai UNCERTAIN agar teknisi tetap memeriksa
         finalResult = AppConstants.statusUncertain;
         finalDefectId = null;
       }
@@ -349,6 +758,8 @@ class AIInferenceService {
         jointIndex,
         finalResult,
       );
+
+      onProgress?.call(i + 1, math.max(1, limit));
     }
 
     final annotatedImagePath = p.join(stagingDirPath, 'pcb_result_$sessionPrefix.jpg');
@@ -362,11 +773,13 @@ class AIInferenceService {
     }
 
     final String? notesText = filteredNonSolderCount > 0
-        ? 'Soldy AI menyaring $filteredNonSolderCount objek non-solder / kaki komponen utuh.'
+        ? (locale == 'id'
+            ? 'Soldy AI menyaring $filteredNonSolderCount objek non-solder / kaki komponen utuh.'
+            : 'Soldy AI filtered $filteredNonSolderCount non-solder / uncut component lead object(s).')
         : null;
 
     stopwatch.stop();
-    final inspectionCode = 'QC-$dateTag-${uuid.substring(0, 6).toUpperCase()}';
+    final inspectionCode = 'SL-$dateTag-${uuid.substring(0, 6).toUpperCase()}';
 
     final inspection = InspectionModel(
       inspectionCode: inspectionCode,
@@ -390,6 +803,7 @@ class AIInferenceService {
 
     return MultiSolderInferenceResult(
       isQualityPass: true,
+      qualityStatusCode: qualityCheck.statusCode,
       qualityMessage: qualityCheck.message,
       inspection: inspection,
       annotatedImagePath: annotatedImagePath,

@@ -7,19 +7,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
-import 'package:qc_solder/core/constants/app_constants.dart';
-import 'package:qc_solder/core/localization/locale_provider.dart';
-import 'package:qc_solder/core/utils/bounding_box.dart';
-import 'package:qc_solder/data/database/app_database.dart';
-import 'package:qc_solder/data/models/inspection_joint_model.dart';
-import 'package:qc_solder/data/models/inspection_model.dart';
-import 'package:qc_solder/data/repositories/inspection_repository.dart';
-import 'package:qc_solder/features/shared/widgets/soldy_avatar_animated.dart';
-import 'package:qc_solder/features/shared/widgets/soldy_coach_banner.dart';
-import 'package:qc_solder/presentation/screens/inspection_detail_screen.dart';
-import 'package:qc_solder/services/ai/ai_inference_service.dart';
-import 'package:qc_solder/services/ai/solder_localizer_service.dart';
-import 'package:qc_solder/services/ai/solder_model_engine.dart';
+import 'package:solderlab/core/constants/app_constants.dart';
+import 'package:solderlab/core/localization/locale_provider.dart';
+import 'package:solderlab/core/utils/bounding_box.dart';
+import 'package:solderlab/data/database/app_database.dart';
+import 'package:solderlab/data/models/inspection_joint_model.dart';
+import 'package:solderlab/data/models/inspection_model.dart';
+import 'package:solderlab/data/repositories/inspection_repository.dart';
+import 'package:solderlab/features/shared/widgets/soldy_avatar_animated.dart';
+import 'package:solderlab/features/shared/widgets/soldy_coach_banner.dart';
+import 'package:solderlab/presentation/screens/inspection_detail_screen.dart';
+import 'package:solderlab/presentation/screens/ipc_standard_screen.dart';
+import 'package:solderlab/services/ai/ai_inference_service.dart';
+import 'package:solderlab/services/ai/solder_localizer_service.dart';
+import 'package:solderlab/services/ai/solder_model_engine.dart';
+import 'package:solderlab/services/export/export_service.dart';
 
 /// Membuat citra papan PCB sintetis dengan kaki kawat komponen lurus yang belum dipotong
 /// (garis metalik tipis memanjang melintasi papan hijau/merah tanpa kerucut timah).
@@ -435,14 +437,14 @@ void main() {
   });
 
   group('Arsitektur, Persistensi SQLite, UI Interaktif & Identitas Bersih', () {
-    test('4. Database v5 default Soldy-Net-V7 & pencarian board_type + persistensi Locale', () async {
+    test('4. Database v5 default Soldy-Net-V7 & pencarian board_type (EN/ID) + persistensi Locale & Pareto UNCERTAIN guard', () async {
       final repo = InspectionRepository(dbProvider: AppDatabase.instance);
       final activeModel = await repo.getStringSetting('active_model_version', '');
       final defaultLocale = await repo.getStringSetting('app_locale', '');
       expect(activeModel, equals(AppConstants.defaultModelVersion));
-      expect(defaultLocale, equals('id'));
+      expect(defaultLocale, equals('en'));
 
-      // Uji pencarian SQL berdasarkan board_type
+      // Uji pencarian SQL berdasarkan board_type dan nama papan EN/ID
       final nowIso = DateTime.now().toIso8601String();
       await repo.saveInspection(InspectionModel(
         inspectionCode: 'SL-SMD-001',
@@ -469,13 +471,13 @@ void main() {
         ],
       ));
       await repo.saveInspection(InspectionModel(
-        inspectionCode: 'SL-THT-002',
+        inspectionCode: 'SL-GEN-002',
         inspectedAt: nowIso,
-        boardType: AppConstants.boardFlipFlopTht,
-        totalJoints: 1,
+        boardType: AppConstants.boardGeneralPcb,
+        totalJoints: 2,
         passCount: 0,
         failCount: 1,
-        uncertainCount: 0,
+        uncertainCount: 1,
         overallResult: AppConstants.statusFail,
         imagePath: '',
         modelVersion: AppConstants.defaultModelVersion,
@@ -487,8 +489,15 @@ void main() {
             jointIndex: 1,
             bbox: NormalizedBoundingBox(x: 0.2, y: 0.2, width: 0.1, height: 0.1),
             result: AppConstants.statusFail,
-            defectTypeId: 2,
+            defectTypeId: 2, // D1_BRIDGE FAIL
             confidence: 0.91,
+          ),
+          InspectionJointModel(
+            jointIndex: 2,
+            bbox: NormalizedBoundingBox(x: 0.6, y: 0.2, width: 0.1, height: 0.1),
+            result: AppConstants.statusUncertain,
+            defectTypeId: 5, // D4_EXCESS UNCERTAIN -> must NOT inflate D4 Pareto count!
+            confidence: 0.35,
           ),
         ],
       ));
@@ -496,9 +505,51 @@ void main() {
       final smdMatches = await repo.getInspections(searchQuery: 'SMD');
       expect(smdMatches.length, equals(1));
       expect(smdMatches.first.inspectionCode, equals('SL-SMD-001'));
+
+      final genEnMatches = await repo.getInspections(searchQuery: 'General');
+      expect(genEnMatches.any((e) => e.inspectionCode == 'SL-GEN-002'), isTrue);
+
+      final genIdMatches = await repo.getInspections(searchQuery: 'Umum');
+      expect(genIdMatches.any((e) => e.inspectionCode == 'SL-GEN-002'), isTrue);
+
+      // Pastikan UNCERTAIN tidak menggelembungkan breakdown D1-D5
+      final stats = await repo.calculateStatistics();
+      expect(stats.defectBreakdown['D1_BRIDGE'], equals(1));
+      expect(stats.defectBreakdown['D4_EXCESS'], equals(0));
+
+      // Pastikan MultiPage PDF export menangani 60 titik tanpa error atau clipping
+      final manyJoints = [
+        for (int i = 1; i <= 60; i++)
+          InspectionJointModel(
+            jointIndex: i,
+            bbox: const NormalizedBoundingBox(x: 0.1, y: 0.1, width: 0.08, height: 0.08),
+            result: i % 5 == 0 ? AppConstants.statusFail : AppConstants.statusPass,
+            defectTypeId: i % 5 == 0 ? 5 : 1,
+            confidence: 0.89,
+          ),
+      ];
+      final bigInspection = InspectionModel(
+        inspectionCode: 'SL-BIG-60',
+        inspectedAt: nowIso,
+        boardType: AppConstants.boardGeneralPcb,
+        totalJoints: manyJoints.length,
+        passCount: 48,
+        failCount: 12,
+        uncertainCount: 0,
+        overallResult: AppConstants.statusFail,
+        imagePath: '',
+        modelVersion: AppConstants.defaultModelVersion,
+        totalInferenceTimeMs: 420,
+        imageQualityStatus: 'OPTIMAL',
+        manualReviewStatus: false,
+        joints: manyJoints,
+      );
+      final pdfPath = await ExportService.exportInspectionToPdf(bigInspection, locale: 'en');
+      expect(File(pdfPath).existsSync(), isTrue);
+      expect(File(pdfPath).lengthSync(), greaterThan(1000));
     });
 
-    testWidgets('5. Koreksi manual 1-ketuk di InspectionDetailScreen memperbarui SQLite', (tester) async {
+    testWidgets('5. Koreksi manual 1-ketuk di InspectionDetailScreen memperbarui SQLite (EN & ID)', (tester) async {
       final repo = InspectionRepository(dbProvider: AppDatabase.instance);
       late int savedId;
       await tester.runAsync(() async {
@@ -534,17 +585,17 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      // Verifikasi default locale 'id' & persistensi switch bahasa
-      expect(container.read(localeProvider), equals('id'));
-      container.read(localeProvider.notifier).setLocale('en');
+      // Verifikasi default locale 'en' & persistensi switch bahasa ke 'id' lalu kembali
+      expect(container.read(localeProvider), equals('en'));
+      container.read(localeProvider.notifier).setLocale('id');
       await tester.pump();
       late String persistedLocale;
       await tester.runAsync(() async {
         await Future<void>.delayed(const Duration(milliseconds: 120));
-        persistedLocale = await repo.getStringSetting('app_locale', 'id');
+        persistedLocale = await repo.getStringSetting('app_locale', 'en');
       });
-      expect(persistedLocale, equals('en'));
-      container.read(localeProvider.notifier).setLocale('id');
+      expect(persistedLocale, equals('id'));
+      container.read(localeProvider.notifier).setLocale('en');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pump();
 
@@ -562,26 +613,26 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
 
       expect(find.text('#SL-REV-101'), findsOneWidget);
-      expect(find.text('Titik Solder #1'), findsOneWidget);
+      expect(find.text('Solder Joint #1'), findsOneWidget);
 
       await tester.scrollUntilVisible(
-        find.text('Titik Solder #1'),
+        find.text('Solder Joint #1'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('Titik Solder #1'));
+      await tester.tap(find.text('Solder Joint #1'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      expect(find.text('Koreksi Manual • Titik #1'), findsOneWidget);
+      expect(find.text('Manual Override • Joint #1'), findsOneWidget);
       await tester.tap(find.text(AppConstants.defectPass));
       await tester.pump();
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 220)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
 
-      expect(find.text('Titik #1 diperbarui ke PASS_NORMAL.'), findsOneWidget);
+      expect(find.text('Joint #1 updated to PASS_NORMAL.'), findsOneWidget);
       InspectionModel? updated;
       await tester.runAsync(() async {
         updated = await repo.getInspectionById(savedId);
@@ -591,9 +642,18 @@ void main() {
       expect(updated!.passCount, equals(1));
       expect(updated!.failCount, equals(0));
       expect(updated!.overallResult, equals(AppConstants.statusPass));
+
+      // Verifikasi switching ke Bahasa Indonesia di layar yang sama
+      container.read(localeProvider.notifier).setLocale('id');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(find.text('Titik Solder #1'), findsOneWidget);
+      container.read(localeProvider.notifier).setLocale('en');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
     });
 
-    testWidgets('6. Animasi SoldyAvatarAnimated & SoldyCoachBanner anti-overflow di layar sempit', (tester) async {
+    testWidgets('6. Animasi SoldyAvatarAnimated & SoldyCoachBanner anti-overflow & IpcStandardScreen D5', (tester) async {
       int tapCount = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -613,8 +673,8 @@ void main() {
                     const SizedBox(height: 12),
                     const SoldyCoachBanner(
                       mood: SoldyMood.warning,
-                      badge: 'PANDUAN SOLDY SEBELUM MEMBIDIK PCB',
-                      messages: ['Tip pertama pemeriksaan.', 'Tip kedua pencahayaan.'],
+                      badge: 'SOLDY PRE-SCAN GUIDE',
+                      messages: ['First inspection tip.', 'Second lighting tip.'],
                     ),
                   ],
                 ),
@@ -624,23 +684,33 @@ void main() {
         ),
       );
 
-      // Pump beberapa frame animasi napas & kedip agar dipastikan bebas leak / error
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump(const Duration(milliseconds: 350));
       expect(tester.takeException(), isNull);
 
-      expect(find.text('Ketuk tip (1/2)'), findsOneWidget);
-      expect(find.text('Tip pertama pemeriksaan.'), findsOneWidget);
+      expect(find.text('Tap tip (1/2)'), findsOneWidget);
+      expect(find.text('First inspection tip.'), findsOneWidget);
 
       await tester.tap(find.byType(SoldyAvatarAnimated).first);
       await tester.pump(const Duration(milliseconds: 300));
       expect(tapCount, equals(1));
 
-      await tester.tap(find.text('Ketuk tip (1/2)'));
+      await tester.tap(find.text('Tap tip (1/2)'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Ketuk tip (2/2)'), findsOneWidget);
-      expect(find.text('Tip kedua pencahayaan.'), findsOneWidget);
+      expect(find.text('Tap tip (2/2)'), findsOneWidget);
+      expect(find.text('Second lighting tip.'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      // Verifikasi IpcStandardScreen menampilkan kelas D5 Pinhole
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: IpcStandardScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('[DEFECT D5]'), 250);
+      expect(find.text('[DEFECT D5]'), findsOneWidget);
+      expect(find.text('Gas Pinhole / Blowhole (D5)'), findsOneWidget);
     });
 
     test('7. Identitas SolderLab v1.0 bebas total dari kebocoran proyek lain & path lokal', () {

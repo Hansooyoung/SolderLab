@@ -2,8 +2,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:qc_solder/data/database/app_database.dart';
-import 'package:qc_solder/main.dart';
+import 'package:solderlab/data/database/app_database.dart';
+import 'package:solderlab/main.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

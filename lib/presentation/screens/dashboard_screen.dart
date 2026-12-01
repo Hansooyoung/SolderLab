@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/animations/anim_kit.dart';
+import '../../core/localization/app_strings.dart';
+import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
-import '../providers/inspection_providers.dart';
-import '../widgets/status_chip.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
 import '../../features/shared/widgets/soldy_coach_banner.dart';
+import '../providers/inspection_providers.dart';
+import '../widgets/status_chip.dart';
 import 'history_screen.dart';
 import 'inspection_detail_screen.dart';
 import 'workstation_setup_screen.dart';
-import '../../core/animations/anim_kit.dart';
 
 /// DashboardScreen: Beranda Utama SolderLab (Warm Eggshell & Modern Card Layout)
 class DashboardScreen extends ConsumerWidget {
@@ -16,6 +18,9 @@ class DashboardScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final locale = ref.watch(localeProvider);
+    final isId = locale == 'id';
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     final statsAsync = ref.watch(statisticsProvider);
     final historyAsync = ref.watch(inspectionsListProvider);
     final yieldTrendAsync = ref.watch(yieldTrendProvider);
@@ -31,9 +36,9 @@ class DashboardScreen extends ConsumerWidget {
           ref.invalidate(yieldTrendProvider);
         },
         child: ListView(
-          padding: const EdgeInsets.only(left: 20, right: 20, top: 12, bottom: 100),
+          padding: EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 120 + bottomInset),
           children: [
-            // 1. Ringkasan Aktivitas QC Nyata (Tanpa data hardcoded)
+            // 1. Real QC Activity Coach Summary
             Builder(
               builder: (context) {
                 final stats = statsAsync.value;
@@ -50,24 +55,37 @@ class DashboardScreen extends ConsumerWidget {
                         ? SoldyMood.happy
                         : (stats.overallYieldRate >= 60.0 ? SoldyMood.warning : SoldyMood.alert));
                 final coachMessages = hasData
-                    ? <String>[
-                        'Aktivitas QC: $activeDays Hari Tercatat • ${stats.totalInspections} sesi selesai dengan tingkat rapi ${stats.overallYieldRate.toStringAsFixed(1)}%.',
-                        'Soldy-Net-V7 aktif menyaring kaki komponen panjang yang belum dipotong agar hasil cek fokus pada sambungan timah.',
-                        'Tip Soldy: Gunakan cahaya meja netral tanpa silau tajam dan pegang kamera tegak 90° di atas papan PCB.',
-                      ]
-                    : const <String>[
-                        'Hai! Aku Soldy AI. Ketuk tombol di bawah untuk mulai inspeksi titik solder di papan PCB apa pun (THT, IC, Header, SMD).',
-                        'Soldy-Net-V7 otomatis menolak kawat kaki komponen sebelum dipotong, papan kosong, dan permukaan meja kerja.',
-                        'Tip Praktik: Panaskan pad & kaki komponen bersamaan 2–3 detik agar timah membentuk meniskus cekung mengilap.',
-                      ];
+                    ? (isId
+                        ? <String>[
+                            'Aktivitas QC: $activeDays Hari Tercatat • ${stats.totalInspections} sesi selesai dengan tingkat rapi ${stats.overallYieldRate.toStringAsFixed(1)}%.',
+                            'Soldy-Net-V7 aktif menyaring kaki komponen panjang yang belum dipotong agar hasil cek fokus pada sambungan timah.',
+                            'Tip Soldy: Gunakan cahaya meja netral tanpa silau tajam dan pegang kamera tegak 90° di atas papan PCB.',
+                          ]
+                        : <String>[
+                            'QC Activity: $activeDays Day(s) Logged • ${stats.totalInspections} board run(s) completed with ${stats.overallYieldRate.toStringAsFixed(1)}% optimal rate.',
+                            'Soldy-Net-V7 filters out uncut component leads automatically so inspections focus strictly on solder joints.',
+                            'Soldy Tip: Use diffused neutral lighting and hold the lens perpendicular (90°) above the PCB.',
+                          ])
+                    : (isId
+                        ? const <String>[
+                            'Hai! Aku Soldy AI. Ketuk tombol di bawah untuk mulai inspeksi titik solder di papan PCB apa pun (THT, IC, Header, SMD).',
+                            'Soldy-Net-V7 otomatis menolak kawat kaki komponen sebelum dipotong, papan kosong, dan permukaan meja kerja.',
+                            'Tip Praktik: Panaskan pad & kaki komponen bersamaan 2–3 detik agar timah membentuk meniskus cekung mengilap.',
+                          ]
+                        : const <String>[
+                            'Hi! I am Soldy AI. Tap below to inspect solder joints on any PCB (Through-Hole, IC sockets, headers, or SMD).',
+                            'Soldy-Net-V7 automatically rejects uncut component leads, bare un-soldered boards, and workbench textures.',
+                            'Practice Tip: Heat pad and lead together for 2–3s so solder flows into a smooth, bright concave fillet.',
+                          ]);
 
                 return FadeSlideIn(
                   index: 0,
                   child: SoldyCoachBanner(
                     mood: mood,
-                    badge: hasData ? 'RINGKASAN SOLDY AI' : 'SOLDY AI V7 SIAP',
+                    badge: hasData ? ref.tr('soldySummaryBadge') : ref.tr('soldyReadyBadge'),
+                    locale: locale,
                     messages: coachMessages,
-                    actionLabel: hasData ? 'Scan Papan Baru' : null,
+                    actionLabel: hasData ? ref.tr('scanNewBoard') : null,
                     onActionTap: hasData
                         ? () {
                             Navigator.push(
@@ -80,7 +98,7 @@ class DashboardScreen extends ConsumerWidget {
                 );
               },
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
 
             // 2. 2 KPI Boxes (Side by Side)
             statsAsync.when(
@@ -91,7 +109,7 @@ class DashboardScreen extends ConsumerWidget {
                 final totalFail = stats.totalFailJoints;
                 final totalUncertain = stats.totalUncertainJoints;
 
-                String topDefectLabel = 'Belum ada cacat tercatat';
+                String topDefectLabel = ref.tr('noDefectsLogged');
                 if (totalFail > 0) {
                   String? topCode;
                   int topCount = 0;
@@ -102,21 +120,23 @@ class DashboardScreen extends ConsumerWidget {
                     }
                   });
                   if (topCode != null) {
-                    const labels = {
-                      'D1_BRIDGE': 'Jembatan Solder D1',
-                      'D2_COLD': 'Solder Dingin D2',
-                      'D3_INSUFFICIENT': 'Kurang Timah D3',
-                      'D4_EXCESS': 'Kelebihan Timah D4',
-                      'D5_PINHOLE': 'Rongga Udara D5',
-                    };
-                    topDefectLabel = '$totalFail Titik Rework (Terbanyak: ${labels[topCode] ?? topCode})';
+                    final defectLabel = AppStrings.defectName(topCode!, locale);
+                    topDefectLabel = isId
+                        ? '$totalFail Titik Rework (Terbanyak: $defectLabel)'
+                        : '$totalFail Rework Joint(s) (Top: $defectLabel)';
                   } else {
-                    topDefectLabel = '$totalFail Titik Perlu Rework';
+                    topDefectLabel = isId
+                        ? '$totalFail Titik Perlu Rework'
+                        : '$totalFail Joint(s) Need Rework';
                   }
                 } else if (totalUncertain > 0) {
-                  topDefectLabel = '$totalUncertain Titik Perlu Tinjauan Manual';
+                  topDefectLabel = isId
+                      ? '$totalUncertain Titik Perlu Tinjauan Manual'
+                      : '$totalUncertain Joint(s) Need Manual Review';
                 } else if (totalJoints > 0) {
-                  topDefectLabel = 'Semua $totalJoints titik lulus kriteria visual';
+                  topDefectLabel = isId
+                      ? 'Semua $totalJoints titik lulus kriteria visual'
+                      : 'All $totalJoints joints pass visual standards';
                 }
 
                 return Column(
@@ -127,33 +147,33 @@ class DashboardScreen extends ConsumerWidget {
                         children: [
                           Expanded(
                             child: _buildKpiBox(
-                              title: 'PAPAN DIPERIKSA',
+                              title: ref.tr('boardsInspected'),
                               numericValue: totalBoards.toDouble(),
-                              suffix: ' Papan',
-                              subtitle: 'Akumulasi uji modul',
+                              suffix: ref.tr('boardSuffix'),
+                              subtitle: ref.tr('accumulatedBoards'),
                               icon: Icons.memory_rounded,
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: _buildKpiBox(
-                              title: 'SAMBUNGAN SOLDER',
+                              title: ref.tr('solderJoints'),
                               numericValue: totalJoints.toDouble(),
-                              suffix: ' Kaki',
-                              subtitle: 'Titik pad dievaluasi',
+                              suffix: ref.tr('jointSuffix'),
+                              subtitle: ref.tr('padsEvaluated'),
                               icon: Icons.grain_rounded,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
 
-                    // 3. Ringkasan Kerapian Mutu
+                    // 3. Yield Summary Card
                     FadeSlideIn(
                       index: 2,
                       child: Container(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(14),
                         decoration: AppTheme.cardDecoration(),
                         child: Row(
                           children: [
@@ -163,19 +183,19 @@ class DashboardScreen extends ConsumerWidget {
                                 color: AppTheme.softSky,
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Icon(Icons.verified_outlined, color: AppTheme.slateBlue, size: 24),
+                              child: const Icon(Icons.verified_outlined, color: AppTheme.slateBlue, size: 22),
                             ),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
                                     children: [
-                                      const Flexible(
+                                      Flexible(
                                         child: Text(
-                                          'Tingkat Kerapian: ',
-                                          style: TextStyle(
+                                          ref.tr('yieldRateLabel'),
+                                          style: const TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w600,
                                             color: AppTheme.textSecondary,
@@ -212,12 +232,12 @@ class DashboardScreen extends ConsumerWidget {
                       ),
                     ),
                     if (totalBoards > 0) ...[
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
                       FadeSlideIn(
                         index: 3,
                         child: yieldTrendAsync.when(
                           data: (trend) => Container(
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.all(14),
                             decoration: AppTheme.cardDecoration(),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -225,10 +245,10 @@ class DashboardScreen extends ConsumerWidget {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Flexible(
+                                    Flexible(
                                       child: Text(
-                                        'TREN MUTU HARIAN',
-                                        style: TextStyle(
+                                        ref.tr('dailyQualityTrend'),
+                                        style: const TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.w800,
                                           color: AppTheme.textMuted,
@@ -245,7 +265,9 @@ class DashboardScreen extends ConsumerWidget {
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       child: Text(
-                                        trend.length >= 2 ? '${trend.length} Hari' : 'Hari ke-1',
+                                        trend.length >= 2
+                                            ? '${trend.length}${ref.tr('daysSuffix')}'
+                                            : ref.tr('dayOne'),
                                         style: const TextStyle(
                                           fontSize: 10,
                                           fontWeight: FontWeight.w800,
@@ -255,11 +277,12 @@ class DashboardScreen extends ConsumerWidget {
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 10),
+                                const SizedBox(height: 8),
                                 AnimatedSparkline(
                                   values: trend,
                                   color: AppTheme.slateBlue,
-                                  height: 52,
+                                  height: 48,
+                                  locale: locale,
                                 ),
                               ],
                             ),
@@ -275,7 +298,7 @@ class DashboardScreen extends ConsumerWidget {
               loading: () => const Center(child: CircularProgressIndicator(color: AppTheme.slateBlue)),
               error: (_, _) => const SizedBox(),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 14),
 
             // 4. Quick Action Button
             FadeSlideIn(
@@ -289,7 +312,7 @@ class DashboardScreen extends ConsumerWidget {
                 },
                 child: Container(
                   width: double.infinity,
-                  height: 50,
+                  height: 48,
                   decoration: BoxDecoration(
                     color: AppTheme.slateBlue,
                     borderRadius: BorderRadius.circular(14),
@@ -302,16 +325,16 @@ class DashboardScreen extends ConsumerWidget {
                     ],
                   ),
                   alignment: Alignment.center,
-                  child: const Row(
+                  child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.camera_alt_rounded, size: 18, color: Colors.white),
-                      SizedBox(width: 8),
+                      const Icon(Icons.camera_alt_rounded, size: 18, color: Colors.white),
+                      const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          'Mulai Pemeriksaan Solder Baru',
-                          style: TextStyle(
+                          ref.tr('startNewInspection'),
+                          style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w800,
                             color: Colors.white,
@@ -325,18 +348,18 @@ class DashboardScreen extends ConsumerWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
 
-            // 5. Riwayat Pemeriksaan Terkini
+            // 5. Recent Inspections
             FadeSlideIn(
               index: 5,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'RIWAYAT PEMERIKSAAN TERKINI',
-                      style: TextStyle(
+                      ref.tr('recentInspections'),
+                      style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w800,
                         color: AppTheme.slateBlue,
@@ -354,11 +377,11 @@ class DashboardScreen extends ConsumerWidget {
                         SolderPageRoute(builder: (_) => const HistoryScreen()),
                       );
                     },
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
                       child: Text(
-                        'Lihat Semua →',
-                        style: TextStyle(
+                        ref.tr('viewAllArrow'),
+                        style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: AppTheme.slateBlue,
@@ -369,20 +392,20 @@ class DashboardScreen extends ConsumerWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
 
-            // Daftar Kartu Riwayat Terkini
+            // Recent History List
             historyAsync.when(
               data: (inspections) {
                 if (inspections.isEmpty) {
                   return Container(
-                    padding: const EdgeInsets.all(20),
+                    padding: const EdgeInsets.all(16),
                     decoration: AppTheme.cardDecoration(),
-                    child: const Center(
+                    child: Center(
                       child: Text(
-                        'Belum ada data pemeriksaan tersimpan.\nKetuk tombol di atas untuk memulai pemindaian pertama.',
+                        ref.tr('noHistoryYet'),
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.4),
+                        style: const TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.4),
                       ),
                     ),
                   );
@@ -396,6 +419,9 @@ class DashboardScreen extends ConsumerWidget {
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final item = displayList[index];
+                    final jointsSummary = isId
+                        ? '${item.boardNameFor(locale)} • ${item.totalJoints} Titik (${item.passCount} Optimal, ${item.failCount} Perlu Rework)'
+                        : '${item.boardNameFor(locale)} • ${item.totalJoints} Joints (${item.passCount} Pass, ${item.failCount} Rework)';
                     return FadeSlideIn(
                       index: 5 + index,
                       child: PressableScale(
@@ -433,13 +459,13 @@ class DashboardScreen extends ConsumerWidget {
                                         const SizedBox(width: 8),
                                         StatusChip(
                                           status: item.overallStatus,
-                                          useIndonesian: true,
+                                          useIndonesian: isId,
                                         ),
                                       ],
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      '${item.boardName} • ${item.totalJoints} Titik (${item.passCount} Optimal, ${item.failCount} Perlu Rework)',
+                                      jointsSummary,
                                       style: const TextStyle(
                                         fontSize: 11,
                                         color: AppTheme.textSecondary,
@@ -474,7 +500,7 @@ class DashboardScreen extends ConsumerWidget {
     required IconData icon,
   }) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: AppTheme.cardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -499,12 +525,12 @@ class DashboardScreen extends ConsumerWidget {
               Icon(icon, size: 16, color: AppTheme.slateBlue),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           CountUpText(
             value: numericValue,
             suffix: suffix,
             style: const TextStyle(
-              fontSize: 20,
+              fontSize: 19,
               fontWeight: FontWeight.w900,
               color: AppTheme.slateBlueDark,
               letterSpacing: -0.5,
@@ -517,6 +543,8 @@ class DashboardScreen extends ConsumerWidget {
               fontSize: 10.5,
               color: AppTheme.textSecondary,
             ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),

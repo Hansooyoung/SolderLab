@@ -16,12 +16,20 @@ final defectTypesProvider = FutureProvider<List<DefectTypeModel>>((ref) async {
   return await repo.getAllDefectTypes();
 });
 
-/// Provider Engine AI Inference
+/// Provider Engine AI Inference (Worker Isolate persisten untuk nol re-serialisasi model)
 final aiServiceProvider = FutureProvider<AIInferenceService>((ref) async {
   final defectTypes = await ref.watch(defectTypesProvider.future);
   final metadata = await SolderModelMetadata.load();
   final engine = SolderModelEngine(metadata: metadata);
-  return AIInferenceService(defectTypes: defectTypes, modelEngine: engine);
+  final worker = SoldyBackgroundWorker(metadata: metadata);
+  ref.onDispose(() {
+    worker.dispose();
+  });
+  return AIInferenceService(
+    defectTypes: defectTypes,
+    modelEngine: engine,
+    worker: worker,
+  );
 });
 
 /// StateFilter untuk Riwayat (Riverpod 3 Notifier)

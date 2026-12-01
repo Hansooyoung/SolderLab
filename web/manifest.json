@@ -5,7 +5,7 @@
     "display": "standalone",
     "background_color": "#213242",
     "theme_color": "#293D4F",
-    "description": "SolderLab - On-Device PCB Solder Quality Control powered by Soldy AI.",
+    "description": "SolderLab - Offline PCB solder joint inspection with on-device ML inference.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -2,13 +2,14 @@ import 'dart:developer' as developer;
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/animations/anim_kit.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/bounding_box.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
 import '../providers/inspection_providers.dart';
 import 'inspection_result_screen.dart';
-import '../../core/animations/anim_kit.dart';
 
 /// Layar Konfirmasi & Kalibrasi Titik Sambungan Solder (Interactive Joint Calibration)
 class JointReviewScreen extends ConsumerStatefulWidget {
@@ -37,7 +38,12 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
   bool _isProcessingAI = false;
   int _analyzedCount = 0;
   int _totalAnalyzeCount = 0;
+
   Size? _imageSize;
+  bool _imageLoadError = false;
+  FileImage? _imageProvider;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageStreamListener;
 
   @override
   void initState() {
@@ -47,22 +53,69 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
     _resolveImageDimensions();
   }
 
+  @override
+  void didUpdateWidget(covariant JointReviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imagePath != widget.imagePath) {
+      _disposeImageStream();
+      setState(() {
+        _imageSize = null;
+        _imageLoadError = false;
+      });
+      _resolveImageDimensions();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeImageStream();
+    super.dispose();
+  }
+
+  void _disposeImageStream() {
+    if (_imageStream != null && _imageStreamListener != null) {
+      _imageStream!.removeListener(_imageStreamListener!);
+    }
+    _imageStream = null;
+    _imageStreamListener = null;
+  }
+
   void _resolveImageDimensions() {
+    _disposeImageStream();
     try {
       final file = File(widget.imagePath);
-      if (!file.existsSync()) return;
-      final Image image = Image.file(file);
-      image.image.resolve(const ImageConfiguration()).addListener(
-        ImageStreamListener((ImageInfo info, bool _) {
+      if (!file.existsSync()) {
+        _imageProvider = null;
+        _imageLoadError = true;
+        return;
+      }
+      final provider = FileImage(file);
+      _imageProvider = provider;
+      final stream = provider.resolve(const ImageConfiguration());
+      final listener = ImageStreamListener(
+        (ImageInfo info, bool _) {
           if (mounted) {
             setState(() {
               _imageSize = Size(info.image.width.toDouble(), info.image.height.toDouble());
+              _imageLoadError = false;
             });
           }
-        }),
+        },
+        onError: (Object error, StackTrace? st) {
+          developer.log('Gagal mendekode citra review: $error', name: 'JointReviewScreen', stackTrace: st);
+          if (mounted) {
+            setState(() {
+              _imageLoadError = true;
+            });
+          }
+        },
       );
+      _imageStream = stream;
+      _imageStreamListener = listener;
+      stream.addListener(listener);
     } catch (e, st) {
       developer.log('Gagal membaca dimensi citra review: $e', name: 'JointReviewScreen', stackTrace: st);
+      _imageLoadError = true;
     }
   }
 
@@ -79,13 +132,11 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
     double offsetY;
 
     if (containerAspect > imgAspect) {
-      // Container lebih lebar: penuhi tinggi, letakkan di tengah horizontal
       fittedHeight = constraints.maxHeight;
       fittedWidth = constraints.maxHeight * imgAspect;
       offsetX = (constraints.maxWidth - fittedWidth) / 2.0;
       offsetY = 0.0;
     } else {
-      // Container lebih tinggi: penuhi lebar, letakkan di tengah vertikal
       fittedWidth = constraints.maxWidth;
       fittedHeight = constraints.maxWidth / imgAspect;
       offsetX = 0.0;
@@ -96,18 +147,15 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
   }
 
   void _handleImageTap(TapUpDetails details, BoxConstraints constraints) {
-    if (_isProcessingAI) return;
+    if (_isProcessingAI || _imageSize == null) return;
 
     final fittedRect = _calculateFittedRect(constraints);
     final localPos = details.localPosition;
-
-    // Abaikan klik jika di luar area citra aktual (BoxFit.contain letterbox area)
     if (!fittedRect.contains(localPos)) return;
 
     final double clickXNorm = ((localPos.dx - fittedRect.left) / fittedRect.width).clamp(0.0, 1.0);
     final double clickYNorm = ((localPos.dy - fittedRect.top) / fittedRect.height).clamp(0.0, 1.0);
 
-    // Cek apakah klik berada di dalam salah satu box yang sudah ada (untuk hapus titik)
     int clickedIndex = -1;
     for (int i = 0; i < _boxes.length; i++) {
       final b = _boxes[i];
@@ -122,13 +170,11 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
 
     setState(() {
       if (clickedIndex != -1) {
-        // Hapus box jika diketuk kembali
         _boxes.removeAt(clickedIndex);
         if (clickedIndex < _manualFlags.length) {
           _manualFlags.removeAt(clickedIndex);
         }
       } else {
-        // Tambahkan box baru berukuran 7.5% x 7.5% centered pada titik sentuh
         const double boxSize = 0.075;
         final double bx = (clickXNorm - boxSize / 2).clamp(0.0, 1.0 - boxSize);
         final double by = (clickYNorm - boxSize / 2).clamp(0.0, 1.0 - boxSize);
@@ -144,11 +190,48 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
     });
   }
 
+  Future<void> _showQualityWarningDialog(String message) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: AppTheme.failRed, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                ref.tr('retakeNeeded'),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary, height: 1.4),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.slateBlue, foregroundColor: Colors.white),
+            child: Text(ref.tr('ok')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _runAIEvaluation() async {
+    final locale = ref.read(localeProvider);
+    final isId = locale == 'id';
+
     if (_boxes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Tambahkan minimal 1 titik solder sebelum analisis.'),
+        SnackBar(
+          content: Text(ref.tr('addMinOneJoint')),
           backgroundColor: AppTheme.failRed,
         ),
       );
@@ -179,6 +262,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
         confidenceThreshold: confidence,
         blurThreshold: blur,
         manualBoxFlags: _manualFlags,
+        locale: locale,
         onProgress: (done, total) {
           if (!mounted) return;
           setState(() {
@@ -190,13 +274,18 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
 
       if (!mounted) return;
 
+      if (!result.isQualityPass || result.inspection == null) {
+        setState(() {
+          _isProcessingAI = false;
+        });
+        await _showQualityWarningDialog(result.qualityMessage);
+        return;
+      }
+
       Navigator.pushReplacement(
         context,
         SolderPageRoute(
-          builder: (_) => InspectionResultScreen(
-            result: result,
-            rawImageBytes: bytes,
-          ),
+          builder: (_) => InspectionResultScreen(result: result),
         ),
       );
     } catch (e) {
@@ -206,7 +295,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Kesalahan inferensi AI: $e'),
+          content: Text(isId ? 'Kesalahan inferensi AI: $e' : 'AI inference error: $e'),
           backgroundColor: AppTheme.failRed,
         ),
       );
@@ -215,26 +304,34 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final locale = ref.watch(localeProvider);
+    final isId = locale == 'id';
+    final padUnit = isId ? 'Pad' : (_boxes.length == 1 ? 'Pad' : 'Pads');
+    final pointUnit = isId ? 'Titik' : (_boxes.length == 1 ? 'Point' : 'Points');
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          'Konfirmasi Titik Solder (${_boxes.length} Pad)',
+          '${ref.tr('confirmJointsTitle')} (${_boxes.length} $padUnit)',
           style: const TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.w800,
             color: Colors.white,
           ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh_rounded, color: Colors.white),
-            tooltip: 'Reset Titik',
+            tooltip: ref.tr('resetPoints'),
             onPressed: _isProcessingAI
                 ? null
                 : () {
@@ -248,7 +345,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
       ),
       body: Column(
         children: [
-          // Banner Status Kalibrasi
+          // Calibration Banner
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             color: const Color(0xFF1E293B),
@@ -265,7 +362,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
-                      '${_boxes.length} PAD',
+                      '${_boxes.length} ${isId ? 'PAD' : (_boxes.length == 1 ? 'PAD' : 'PADS')}',
                       style: const TextStyle(
                         color: AppTheme.slateBlueDark,
                         fontSize: 11,
@@ -275,10 +372,10 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Ketuk titik untuk menghapus, ketuk area solder kosong untuk menambah target.',
-                    style: TextStyle(
+                    ref.tr('reviewBannerHint'),
+                    style: const TextStyle(
                       color: Colors.white70,
                       fontSize: 11,
                     ),
@@ -288,7 +385,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
             ),
           ),
 
-          // Area Gambar Interaktif (BoxFit.contain Bebas Distorsi)
+          // Interactive Image Area (BoxFit.contain)
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -299,16 +396,36 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                     fit: StackFit.expand,
                     children: [
                       Container(color: Colors.black),
-                      Center(
-                        child: Image.file(
-                          File(widget.imagePath),
-                          fit: BoxFit.contain,
+                      if (_imageLoadError || _imageProvider == null)
+                        Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 42),
+                              const SizedBox(height: 10),
+                              Text(
+                                ref.tr('imageLoadFailed'),
+                                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Center(
+                          child: Image(
+                            image: _imageProvider!,
+                            fit: BoxFit.contain,
+                          ),
                         ),
-                      ),
-                      // Overlay Target Titik Solder (Tepet & Presisi pada Citra Nyata)
-                      CustomPaint(
-                        painter: _ReviewJointPainter(boxes: _boxes, fittedRect: fittedRect),
-                      ),
+                      if (_imageSize == null && !_imageLoadError)
+                        const Center(
+                          child: CircularProgressIndicator(color: AppTheme.softSky),
+                        ),
+                      if (_imageSize != null)
+                        CustomPaint(
+                          painter: _ReviewJointPainter(boxes: _boxes, fittedRect: fittedRect),
+                        ),
                       if (_isProcessingAI)
                         Positioned.fill(
                           child: Stack(
@@ -327,14 +444,15 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                                         mood: SoldyMood.inspecting,
                                       ),
                                       const SizedBox(height: 12),
-                                      const Text(
-                                        'SOLDY AI MENGANALISIS SOLDER...',
-                                        style: TextStyle(
+                                      Text(
+                                        ref.tr('soldyAnalyzingTitle'),
+                                        style: const TextStyle(
                                           color: Colors.white,
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w800,
                                           letterSpacing: 0.5,
                                         ),
+                                        textAlign: TextAlign.center,
                                       ),
                                       const SizedBox(height: 12),
                                       ClipRRect(
@@ -348,7 +466,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                                       ),
                                       const SizedBox(height: 8),
                                       Text(
-                                        '$_analyzedCount / $_totalAnalyzeCount Titik Selesai',
+                                        '$_analyzedCount / $_totalAnalyzeCount ${ref.tr('pointsCompleted')}',
                                         style: const TextStyle(
                                           color: Colors.white70,
                                           fontSize: 11,
@@ -369,7 +487,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
             ),
           ),
 
-          // Tombol Tindakan Eksekusi
+          // Action Button
           Container(
             padding: const EdgeInsets.all(16),
             decoration: const BoxDecoration(
@@ -390,7 +508,9 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    'Mulai Evaluasi Mutu (${_boxes.length} Titik) →',
+                    '${ref.tr('startQualityEval')} (${_boxes.length} $pointUnit) →',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -427,14 +547,12 @@ class _ReviewJointPainter extends CustomPainter {
       final center = Offset(rect.center.dx, rect.center.dy);
       final radius = rect.width / 2;
 
-      // Lingkaran target reticle
       final ringPaint = Paint()
         ..color = const Color(0xFF38BDF8)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.0;
       canvas.drawCircle(center, radius, ringPaint);
 
-      // Label nomor titik
       final textSpan = TextSpan(
         text: '#${i + 1}',
         style: const TextStyle(

@@ -278,7 +278,7 @@ class SolderLocalizerService {
           pi++;
         }
       }
-      final gateThr = modelEngine.metadata.gateHead?.threshold ?? 0.55;
+      final gateThr = modelEngine.metadata.gateHead?.threshold ?? 0.45;
       final verified = <NormalizedBoundingBox>[];
       for (final box in proposals) {
       final px1 = (box.x * tw).floor().clamp(0, tw - 1);
@@ -820,5 +820,6 @@ class SolderLocalizerService {
   }
 
   /// Deteksi kualitas cepat kompatibel legacy (hanya dipakai jika ada caller langsung).
-  static ImageQualityResult evaluateQuick(img.Image image) => ImageQualityChecker.evaluateImage(image);
+  static ImageQualityResult evaluateQuick(img.Image image, {String locale = 'en'}) =>
+      ImageQualityChecker.evaluateImage(image, locale: locale);
 }

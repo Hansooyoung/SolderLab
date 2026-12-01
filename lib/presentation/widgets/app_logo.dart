@@ -6,12 +6,14 @@ class AppLogo extends StatelessWidget {
   final double size;
   final bool showText;
   final double fontSize;
+  final String subtitle;
 
   const AppLogo({
     super.key,
     this.size = 36.0,
     this.showText = true,
     this.fontSize = 18.0,
+    this.subtitle = 'SOLDER QUALITY CONTROL',
   });
 
   @override
@@ -67,9 +69,9 @@ class AppLogo extends StatelessWidget {
                 letterSpacing: -0.4,
               ),
             ),
-            const Text(
-              'PENGENDALI MUTU SOLDER',
-              style: TextStyle(
+            Text(
+              subtitle,
+              style: const TextStyle(
                 fontSize: 8.5,
                 fontWeight: FontWeight.w700,
                 color: AppTheme.textMuted,

@@ -15,7 +15,7 @@ class AppTheme {
   // 2. Teks & Tipografi
   static const Color textPrimary = Color(0xFF283F52); // Teks Utama Gelap Kontras
   static const Color textSecondary = Color(0xFF52738D); // Teks Sekunder Slate
-  static const Color textMuted = Color(0xFF6B8EA9); // Teks Redup / Hint
+  static const Color textMuted = Color(0xFF4E6E87); // Teks Redup / Hint (WCAG AA >= 4.6:1)
   static const Color textInverse = Color(0xFFFFFFFF); // Teks Terang di atas Slate
 
   // 3. Status Badges (LULUS & REWORK)
@@ -63,6 +63,7 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
+      fontFamily: 'Roboto',
       scaffoldBackgroundColor: warmEggshell,
       colorScheme: const ColorScheme.light(
         primary: slateBlue,
@@ -72,7 +73,6 @@ class AppTheme {
         onPrimary: textInverse,
         onSurface: textPrimary,
       ),
-      fontFamily: 'Segoe UI',
       appBarTheme: const AppBarTheme(
         backgroundColor: warmEggshell,
         foregroundColor: slateBlue,

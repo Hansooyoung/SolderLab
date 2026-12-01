@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import '../../core/animations/anim_kit.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
@@ -12,11 +13,10 @@ import '../../core/utils/bounding_box.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
 import '../../services/ai/ai_inference_service.dart';
 import '../../services/ai/solder_localizer_service.dart';
-import '../../services/ai/solder_model_engine.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/bounding_box_overlay.dart';
 import 'joint_review_screen.dart';
-import '../../core/animations/anim_kit.dart';
+import 'permission_screen.dart';
 
 /// Halaman Pemindaian Kamera Cerdas dengan Pre-Capture Environmental Diagnostics
 class CameraScanScreen extends ConsumerStatefulWidget {
@@ -44,20 +44,16 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   double _currentZoomLevel = 1.0;
   double _maxZoomLevel = 5.0;
 
-  // Mode Pemindaian: Multi-Joint (default) atau Single-Joint Macro
   bool _isMultiJointMode = true;
-
-  // Status Diagnostik Pre-Capture (Lighting, Focus, Solder Detection)
   String _lightStatus = 'OPTIMAL'; // 'OPTIMAL', 'DARK', 'GLARE'
   String _focusStatus = 'SHARP'; // 'SHARP', 'BLUR'
   int _detectedJointsCount = 0;
 
-  // Daftar Bounding Box panduan/deteksi pada preview
   List<NormalizedBoundingBox> _activeBoxes = [];
   bool _isProcessingLiveFrame = false;
   DateTime _lastFrameTime = DateTime.now();
   int _sensorOrientation = 90;
-  SolderModelEngine? _liveModelEngine;
+  AIInferenceService? _aiService;
 
   @override
   void initState() {
@@ -69,15 +65,43 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (_cameraController?.value.isStreamingImages ?? false) {
-      try {
-        _cameraController?.stopImageStream();
-      } catch (e, st) {
-        developer.log('Stop stream saat dispose gagal: $e', name: 'CameraScanScreen', stackTrace: st);
-      }
-    }
-    _cameraController?.dispose();
+    _disposeCameraSync();
     super.dispose();
+  }
+
+  void _disposeCameraSync() {
+    final ctrl = _cameraController;
+    _cameraController = null;
+    if (ctrl != null) {
+      if (ctrl.value.isStreamingImages) {
+        try {
+          ctrl.stopImageStream();
+        } catch (e, st) {
+          developer.log('Stop stream saat dispose gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+        }
+      }
+      ctrl.dispose();
+    }
+  }
+
+  Future<void> _disposeCamera() async {
+    final ctrl = _cameraController;
+    _cameraController = null;
+    if (mounted) {
+      setState(() {
+        _isCameraInitialized = false;
+      });
+    }
+    if (ctrl != null) {
+      if (ctrl.value.isStreamingImages) {
+        try {
+          await ctrl.stopImageStream();
+        } catch (e, st) {
+          developer.log('Stop stream gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+        }
+      }
+      await ctrl.dispose();
+    }
   }
 
   Future<void> _cleanupTempFile(String? path) async {
@@ -94,25 +118,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Jaminan Tidak Berjalan di Latar Belakang & Safe Disposal Guard:
-    // Saat aplikasi diminimalkan atau berpindah layar, hentikan stream dan nullify controller
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      if (_cameraController != null) {
-        if (_cameraController!.value.isStreamingImages) {
-          try {
-            _cameraController!.stopImageStream();
-          } catch (e, st) {
-            developer.log('Stop stream saat pause gagal: $e', name: 'CameraScanScreen', stackTrace: st);
-          }
-        }
-        _cameraController!.dispose();
-        _cameraController = null;
-        if (mounted) {
-          setState(() {
-            _isCameraInitialized = false;
-          });
-        }
-      }
+      _disposeCamera();
     } else if (state == AppLifecycleState.resumed) {
       if (_cameraController == null || !_isCameraInitialized) {
         _initCamera();
@@ -122,9 +129,33 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
   Future<void> _initCamera() async {
     try {
+      bool granted = true;
+      try {
+        granted = await ref.read(repositoryProvider).isPermissionGranted();
+      } on MissingPluginException {
+        granted = true;
+      } catch (_) {
+        granted = true;
+      }
+
+      if (!granted && mounted) {
+        final ok = await Navigator.push<bool>(
+          context,
+          SolderPageRoute(builder: (_) => const PermissionScreen(returnResultOnGrant: true)),
+        );
+        if (ok != true) {
+          if (mounted) Navigator.pop(context);
+          return;
+        }
+      }
+
+      if (!mounted) return;
+      _aiService ??= await ref.read(aiServiceProvider.future);
       _availableCameras = await availableCameras();
       if (_availableCameras.isEmpty) {
-        _showErrorDialog('Kamera Tidak Ditemukan', 'Tidak ada perangkat kamera yang terdeteksi.');
+        if (mounted) {
+          _showErrorDialog(ref.tr('cameraNotFoundTitle'), ref.tr('cameraNotFoundMsg'));
+        }
         return;
       }
 
@@ -134,26 +165,20 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       );
       _sensorOrientation = backCamera.sensorOrientation;
 
-      // Muat gate neural ringan untuk pre-scan real-time secara asinkron tanpa memblokir kamera
-      SolderModelMetadata.load().then((meta) {
-        if (mounted) {
-          _liveModelEngine = SolderModelEngine(metadata: meta);
-        }
-      });
-
-      _cameraController = CameraController(
+      final ctrl = CameraController(
         backCamera,
         ResolutionPreset.high,
         enableAudio: false,
         imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
       );
+      _cameraController = ctrl;
 
-      await _cameraController!.initialize();
+      await ctrl.initialize();
 
       try {
-        await _cameraController!.setFocusMode(FocusMode.auto);
-        _maxZoomLevel = await _cameraController!.getMaxZoomLevel();
-        await _cameraController!.setFlashMode(FlashMode.off);
+        await ctrl.setFocusMode(FocusMode.auto);
+        _maxZoomLevel = await ctrl.getMaxZoomLevel();
+        await ctrl.setFlashMode(FlashMode.off);
         _isFlashOn = false;
       } catch (_) {}
 
@@ -166,7 +191,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         });
       }
     } catch (e) {
-      _showErrorDialog('Inisialisasi Kamera Gagal', '$e');
+      if (mounted) {
+        _showErrorDialog(ref.tr('cameraInitFailedTitle'), '$e');
+      }
     }
   }
 
@@ -181,46 +208,77 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         if (_isProcessingLiveFrame || now.difference(_lastFrameTime).inMilliseconds < 250) {
           return;
         }
+        if (image.planes.isEmpty) return;
+
         _isProcessingLiveFrame = true;
         _lastFrameTime = now;
 
-        try {
-          if (image.planes.isNotEmpty) {
-            final yPlane = image.planes[0];
-            final uPlane = image.planes.length > 1 ? image.planes[1] : null;
-            final vPlane = image.planes.length > 2 ? image.planes[2] : null;
-            final liveResult = SolderLocalizerService.analyzeLiveCameraFrame(
-              yPlaneBytes: yPlane.bytes,
-              width: image.width,
-              height: image.height,
-              bytesPerRow: yPlane.bytesPerRow,
-              uPlaneBytes: uPlane?.bytes,
-              vPlaneBytes: vPlane?.bytes,
-              uvBytesPerRow: uPlane?.bytesPerRow,
-              uvPixelStride: uPlane?.bytesPerPixel,
-              isBgra: image.format.group == ImageFormatGroup.bgra8888,
-              maxJoints: AppConstants.maxJointsLivePreview,
-              modelEngine: _liveModelEngine,
-            );
-            final displayBoxes = SolderLocalizerService.rotateNormalizedBoxesForDisplay(
-              liveResult.boxes,
-              _sensorOrientation,
-            );
+        // Salin byte plane secara sinkron sebelum callback CameraX me-recycle buffer
+        final yPlane = image.planes[0];
+        final uPlane = image.planes.length > 1 ? image.planes[1] : null;
+        final vPlane = image.planes.length > 2 ? image.planes[2] : null;
 
-            if (mounted && !_isProcessing) {
-              setState(() {
-                _activeBoxes = displayBoxes;
-                _detectedJointsCount = displayBoxes.length;
-                _lightStatus = liveResult.lightStatus;
-                _focusStatus = liveResult.focusStatus;
-              });
-            }
-          }
-        } catch (e, st) {
-          developer.log('Frame live dilewati: $e', name: 'CameraScanScreen', stackTrace: st);
-        } finally {
-          _isProcessingLiveFrame = false;
+        final yBytes = Uint8List.fromList(yPlane.bytes);
+        final uBytes = uPlane != null ? Uint8List.fromList(uPlane.bytes) : null;
+        final vBytes = vPlane != null ? Uint8List.fromList(vPlane.bytes) : null;
+        final width = image.width;
+        final height = image.height;
+        final yStride = yPlane.bytesPerRow;
+        final uvStride = uPlane?.bytesPerRow;
+        final uvPixelStride = uPlane?.bytesPerPixel;
+        final isBgra = image.format.group == ImageFormatGroup.bgra8888;
+        final worker = _aiService?.worker;
+
+        Future<LiveFrameAnalysis> futureAnalysis;
+        if (worker != null) {
+          futureAnalysis = worker.analyzeLiveFrame(
+            yPlaneBytes: yBytes,
+            width: width,
+            height: height,
+            bytesPerRow: yStride,
+            uPlaneBytes: uBytes,
+            vPlaneBytes: vBytes,
+            uvBytesPerRow: uvStride,
+            uvPixelStride: uvPixelStride,
+            isBgra: isBgra,
+            maxJoints: AppConstants.maxJointsLivePreview,
+          );
+        } else {
+          futureAnalysis = Future.value(
+            SolderLocalizerService.analyzeLiveCameraFrame(
+              yPlaneBytes: yBytes,
+              width: width,
+              height: height,
+              bytesPerRow: yStride,
+              uPlaneBytes: uBytes,
+              vPlaneBytes: vBytes,
+              uvBytesPerRow: uvStride,
+              uvPixelStride: uvPixelStride,
+              isBgra: isBgra,
+              maxJoints: AppConstants.maxJointsLivePreview,
+              modelEngine: _aiService?.modelEngine,
+            ),
+          );
         }
+
+        futureAnalysis.then((liveResult) {
+          final displayBoxes = SolderLocalizerService.rotateNormalizedBoxesForDisplay(
+            liveResult.boxes,
+            _sensorOrientation,
+          );
+          if (mounted && !_isProcessing) {
+            setState(() {
+              _activeBoxes = displayBoxes;
+              _detectedJointsCount = displayBoxes.length;
+              _lightStatus = liveResult.lightStatus;
+              _focusStatus = liveResult.focusStatus;
+            });
+          }
+        }).catchError((Object e, StackTrace st) {
+          developer.log('Frame live dilewati: $e', name: 'CameraScanScreen', stackTrace: st);
+        }).whenComplete(() {
+          _isProcessingLiveFrame = false;
+        });
       });
     } catch (e, st) {
       developer.log('Mulai stream kamera gagal: $e', name: 'CameraScanScreen', stackTrace: st);
@@ -286,12 +344,12 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     HapticFeedback.mediumImpact();
     String? rawCapturePath;
     String? optimizedStagingPath;
+    bool navigatedToReview = false;
 
     try {
-      // 0. Hentikan image stream agar perangkat kamera siap memotret resolusi tinggi tanpa tabrakan buffer
+      final locale = ref.read(localeProvider);
       await _stopLiveStreamDetection();
 
-      // 1. Ambil Foto Resolusi Tinggi
       final XFile photoFile = await _cameraController!.takePicture();
       rawCapturePath = photoFile.path;
       final bytes = await File(rawCapturePath).readAsBytes();
@@ -302,37 +360,37 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           );
       final appDir = await getApplicationDocumentsDirectory();
       final stagingDirPath = '${appDir.path}/qc_staging';
-      final aiMeta = ref.read(aiServiceProvider).value?.modelEngine.metadata;
 
-      // 2. Decode, Cek Kualitas & Deteksi Titik Solder di Background Isolate (Nol UI Freeze)
+      // Pastikan Soldy-Net-V7 metadata & worker persisten siap (never null)
+      final AIInferenceService aiService = _aiService ?? (await ref.read(aiServiceProvider.future));
+      _aiService = aiService;
+
       final precheck = await AIInferenceService.precheckAndDetectCapture(
         rawBytes: bytes,
         stagingDirPath: stagingDirPath,
         blurThreshold: blurThreshold,
-        metadata: aiMeta,
+        metadata: aiService.modelEngine.metadata,
+        worker: aiService.worker,
+        locale: locale,
       );
       optimizedStagingPath = precheck.optimizedImagePath;
 
-      // Begitu salinan 1600px teroptimasi jadi, hapus berkas mentah kamera penuh dari cache
       if (optimizedStagingPath != null && rawCapturePath != optimizedStagingPath) {
         await _cleanupTempFile(rawCapturePath);
         rawCapturePath = null;
       }
 
       if (!precheck.isQualityPass) {
-        final msgLower = precheck.qualityMessage.toLowerCase();
-        final bool isTooDark = msgLower.contains('gelap') || msgLower.contains('dark');
-        final bool isBlurry = msgLower.contains('buram') || msgLower.contains('blur');
-        final bool isGlare = msgLower.contains('silau') || msgLower.contains('bright');
+        final statusCode = precheck.qualityStatusCode;
+        final bool isTooDark = statusCode == 'TOO_DARK';
+        final bool isBlurry = statusCode == 'BLURRY';
+        final bool isGlare = statusCode == 'TOO_BRIGHT';
 
         if (mounted) {
           setState(() {
             _lightStatus = isTooDark ? 'DARK' : (isGlare ? 'GLARE' : 'OPTIMAL');
             _focusStatus = isBlurry ? 'BLUR' : 'SHARP';
           });
-        }
-
-        if (mounted) {
           _showQualityWarningDialog(
             precheck.qualityMessage,
             isDark: isTooDark,
@@ -344,15 +402,17 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         return;
       }
 
-      // 3. Multi-Joint Targets (atau single ROI)
       List<NormalizedBoundingBox> targetBoxes = _isMultiJointMode
           ? precheck.detectedBoxes
           : const [NormalizedBoundingBox(x: 0.30, y: 0.35, width: 0.40, height: 0.30)];
 
       if (targetBoxes.isEmpty) {
         if (mounted) {
+          final isId = locale == 'id';
           final filteredMsg = precheck.filteredNonSolderCount > 0
-              ? 'Soldy AI menyaring ${precheck.filteredNonSolderCount} kaki komponen / objek non-solder dan tidak menemukan titik timah yang siap periksa. Arahkan kamera lebih dekat ke sambungan timah pada PCB.'
+              ? (isId
+                  ? 'Soldy AI menyaring ${precheck.filteredNonSolderCount} kaki komponen / objek non-solder dan tidak menemukan titik timah yang siap periksa. Arahkan kamera lebih dekat ke sambungan timah pada PCB.'
+                  : 'Soldy AI filtered ${precheck.filteredNonSolderCount} non-solder / uncut component lead(s) and found no solder pads ready to inspect. Move closer to the soldered pads.')
               : ref.tr('statusNoSolder');
           _showQualityWarningDialog(
             filteredMsg,
@@ -371,8 +431,11 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         _focusStatus = 'SHARP';
       });
 
-      // 4. Navigasi ke Layar Konfirmasi menggunakan gambar 1600px teroptimasi
+      // Dispose CameraController sebelum masuk ke JointReviewScreen agar bebas konflik CameraX saat loop rework
+      await _disposeCamera();
+
       if (!mounted) return;
+      navigatedToReview = true;
       await Navigator.push(
         context,
         SolderPageRoute(
@@ -386,14 +449,17 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         ),
       );
 
-      // Mulai ulang live stream deteksi saat kembali ke layar viewfinder kamera
       if (mounted) {
-        _startLiveStreamDetection();
+        await _initCamera();
       }
     } catch (e) {
-      _showErrorDialog('Analisis Gagal', '$e');
       if (mounted) {
-        _startLiveStreamDetection();
+        _showErrorDialog(ref.tr('analysisFailedTitle'), '$e');
+        if (navigatedToReview && _cameraController == null) {
+          await _initCamera();
+        } else {
+          _startLiveStreamDetection();
+        }
       }
     } finally {
       await _cleanupTempFile(rawCapturePath);
@@ -419,7 +485,12 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
               size: 24,
             ),
             const SizedBox(width: 10),
-            Text(ref.tr('retakeNeeded'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            Expanded(
+              child: Text(
+                ref.tr('retakeNeeded'),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+            ),
           ],
         ),
         content: Column(
@@ -428,27 +499,27 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           children: [
             Text(
               message,
-              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13, height: 1.4),
+              style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 13, height: 1.4),
             ),
             if (isDark) ...[
               const SizedBox(height: 12),
-              const Text(
-                'Saran: Tekan tombol petir di pojok kanan atas untuk mengaktifkan lampu flash.',
-                style: TextStyle(color: AppTheme.accentBlue, fontSize: 11),
+              Text(
+                ref.tr('adviceDark'),
+                style: const TextStyle(color: AppTheme.accentBlue, fontSize: 11.5),
               ),
             ],
             if (isBlur) ...[
               const SizedBox(height: 12),
-              const Text(
-                'Saran: Tahan smartphone dengan kedua tangan dan jaga jarak lensa sekitar 7-10 cm.',
-                style: TextStyle(color: AppTheme.accentBlue, fontSize: 11),
+              Text(
+                ref.tr('adviceBlur'),
+                style: const TextStyle(color: AppTheme.accentBlue, fontSize: 11.5),
               ),
             ],
             if (isNoSolder) ...[
               const SizedBox(height: 12),
-              const Text(
-                'Saran: Arahkan lensa kamera tegak lurus pada sisi bawah PCB tempat kaki komponen disolder.',
-                style: TextStyle(color: AppTheme.accentBlue, fontSize: 11),
+              Text(
+                ref.tr('adviceNoSolder'),
+                style: const TextStyle(color: AppTheme.accentBlue, fontSize: 11.5),
               ),
             ],
           ],
@@ -460,11 +531,17 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
                 Navigator.pop(ctx);
                 _toggleFlash();
               },
-              child: const Text('NYALAKAN FLASH'),
+              child: Text(
+                ref.tr('turnOnFlash'),
+                style: const TextStyle(color: AppTheme.accentBlue, fontWeight: FontWeight.w700),
+              ),
             ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text(ref.tr('retakeButton')),
+            child: Text(
+              ref.tr('retakeButton'),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+            ),
           ),
         ],
       ),
@@ -476,10 +553,16 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.darkSurface,
-        title: Text(title, style: const TextStyle(color: AppTheme.failRed)),
-        content: Text(message, style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13)),
+        title: Text(title, style: const TextStyle(color: Color(0xFFFCA5A5), fontWeight: FontWeight.bold)),
+        content: Text(message, style: const TextStyle(color: Color(0xFFE2E8F0), fontSize: 13)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(
+              ref.tr('ok'),
+              style: const TextStyle(color: AppTheme.accentBlue, fontWeight: FontWeight.w700),
+            ),
+          ),
         ],
       ),
     );
@@ -487,21 +570,36 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
   @override
   Widget build(BuildContext context) {
+    final lightLabel = _lightStatus == 'OPTIMAL'
+        ? ref.tr('hudLightOk')
+        : (_lightStatus == 'DARK' ? ref.tr('hudLightDark') : ref.tr('hudLightGlare'));
+    final focusLabel = _focusStatus == 'SHARP' ? ref.tr('hudFocusSharp') : ref.tr('hudFocusBlur');
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               _isMultiJointMode ? ref.tr('multiJointMode') : ref.tr('singleMacroMode'),
-              style: const TextStyle(fontSize: 16),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
             if (widget.isRework)
               Text(
-                'FOTO ULANG REWORK • INDUK #${widget.parentInspectionId ?? "-"}',
+                '${ref.tr('reworkBannerPrefix')}${widget.parentInspectionId ?? "-"}',
                 style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.orangeAccent),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
           ],
         ),
@@ -514,6 +612,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           ),
           IconButton(
             icon: Icon(_isMultiJointMode ? Icons.grid_view : Icons.crop_free),
+            color: Colors.white,
             tooltip: _isMultiJointMode ? 'Multi-Solder' : 'Macro Mode',
             onPressed: () {
               setState(() {
@@ -527,7 +626,6 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1 & 2. Live Camera Preview + Overlay Bounding Box Panduan dalam satu AspectRatio selaras
           if (_isCameraInitialized && _cameraController != null)
             Builder(
               builder: (context) {
@@ -553,14 +651,13 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           else
             const Center(child: CircularProgressIndicator(color: AppTheme.accentBlue)),
 
-          // 3. Status Bar Diagnostik Pre-Capture (Lighting, Focus, Target)
+          // Top Pre-Capture Diagnostics HUD
           Positioned(
             top: 12,
             left: 14,
             right: 14,
             child: Column(
               children: [
-                // Sensor Bar
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
@@ -571,29 +668,33 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      _buildStatusIndicator(
-                        icon: Icons.light_mode,
-                        label: _lightStatus == 'OPTIMAL' ? 'Cahaya: OK' : (_lightStatus == 'DARK' ? 'Gelap' : 'Silau'),
-                        color: _lightStatus == 'OPTIMAL' ? AppTheme.passGreen : AppTheme.failRed,
+                      Flexible(
+                        child: _buildStatusIndicator(
+                          icon: Icons.light_mode,
+                          label: lightLabel,
+                          color: _lightStatus == 'OPTIMAL' ? AppTheme.passGreen : AppTheme.failRed,
+                        ),
                       ),
-                      Container(width: 1, height: 16, color: AppTheme.darkBorder),
-                      _buildStatusIndicator(
-                        icon: Icons.center_focus_strong,
-                        label: _focusStatus == 'SHARP' ? 'Fokus: Tajam' : 'Buram',
-                        color: _focusStatus == 'SHARP' ? AppTheme.passGreen : AppTheme.uncertainYellow,
+                      Container(width: 1, height: 16, color: AppTheme.darkBorder, margin: const EdgeInsets.symmetric(horizontal: 4)),
+                      Flexible(
+                        child: _buildStatusIndicator(
+                          icon: Icons.center_focus_strong,
+                          label: focusLabel,
+                          color: _focusStatus == 'SHARP' ? AppTheme.passGreen : AppTheme.uncertainYellow,
+                        ),
                       ),
-                      Container(width: 1, height: 16, color: AppTheme.darkBorder),
-                      _buildStatusIndicator(
-                        icon: Icons.grain,
-                        label: '$_detectedJointsCount Solder Pad',
-                        color: AppTheme.accentBlue,
+                      Container(width: 1, height: 16, color: AppTheme.darkBorder, margin: const EdgeInsets.symmetric(horizontal: 4)),
+                      Flexible(
+                        child: _buildStatusIndicator(
+                          icon: Icons.grain,
+                          label: '$_detectedJointsCount ${ref.tr('hudPadsSuffix')}',
+                          color: AppTheme.accentBlue,
+                        ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 8),
-
-                // Panduan Instruksi
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(
@@ -610,7 +711,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
             ),
           ),
 
-          // 4. Zoom Controls di Samping Kanan
+          // Zoom Controls
           Positioned(
             right: 14,
             bottom: 120,
@@ -640,7 +741,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
             ),
           ),
 
-          // 5. Loading Overlay saat Inferensi
+          // Processing Overlay
           if (_isProcessing)
             Positioned.fill(
               child: Stack(
@@ -667,7 +768,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
               ),
             ),
 
-          // 6. Tombol Shutter di Bagian Bawah
+          // Shutter Button
           Positioned(
             bottom: 28,
             left: 0,
@@ -717,9 +818,13 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 4),
-        Text(
-          label,
-          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
+          ),
         ),
       ],
     );

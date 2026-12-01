@@ -1,8 +1,10 @@
 ﻿package com.solderlab.app
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -13,6 +15,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     companion object {
+        private const val TAG = "SolderLabMainActivity"
         private const val PLATFORM_CHANNEL = "com.solderlab.app/platform"
         private const val CAMERA_PERMISSION_REQ = 1001
     }
@@ -28,12 +31,17 @@ class MainActivity : FlutterActivity() {
                     "shareExportFile" -> {
                         val path = call.argument<String>("path")
                         val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
-                        val title = call.argument<String>("title") ?: "Bagikan Laporan SolderLab"
+                        val title = call.argument<String>("title") ?: "Share SolderLab Report"
                         result.success(handleShareExportFile(path, mimeType, title))
                     }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onDestroy() {
+        pendingPermissionResult = null
+        super.onDestroy()
     }
 
     private fun handleRequestCameraPermission(result: MethodChannel.Result) {
@@ -101,6 +109,7 @@ class MainActivity : FlutterActivity() {
             )
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
+                clipData = ClipData.newRawUri("", contentUri)
                 putExtra(Intent.EXTRA_STREAM, contentUri)
                 putExtra(Intent.EXTRA_SUBJECT, srcFile.name)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -110,7 +119,8 @@ class MainActivity : FlutterActivity() {
             }
             startActivity(chooser)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to share export file: $rawPath", e)
             false
         }
     }

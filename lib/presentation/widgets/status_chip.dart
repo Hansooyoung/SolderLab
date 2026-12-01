@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 
-/// StatusBadge: Badge Status Hasil Inspeksi SolderLab (LULUS / REWORK / REVIEW)
+/// StatusBadge: Badge Status Hasil Inspeksi SolderLab (PASS / LULUS / REWORK / REVIEW)
 class StatusChip extends StatelessWidget {
   final String status;
   final double fontSize;
@@ -11,7 +11,7 @@ class StatusChip extends StatelessWidget {
     super.key,
     required this.status,
     this.fontSize = 11.0,
-    this.useIndonesian = true,
+    this.useIndonesian = false,
   });
 
   @override

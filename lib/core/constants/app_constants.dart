@@ -41,20 +41,21 @@ class AppConstants {
   static const String boardSmdMixed = 'SMD_MIXED';
 
   /// Label tampilan ramah pengguna untuk kode tipe papan
-  static String boardLabel(String code) {
+  static String boardLabel(String code, {String locale = 'en'}) {
+    final bool isId = locale == 'id';
     switch (code) {
       case boardGeneralPcb:
-        return 'PCB Umum';
+        return isId ? 'PCB Umum' : 'General PCB (THT)';
       case boardFlipFlopTht:
         return 'Flip-Flop (THT)';
       case boardHeaderConnector:
-        return 'Header & Konektor';
+        return isId ? 'Header & Konektor' : 'Header & Connector';
       case boardIcSocket:
-        return 'Soket IC';
+        return isId ? 'Soket IC' : 'IC Socket';
       case boardSmdMixed:
-        return 'PCB SMD / Campuran';
+        return isId ? 'PCB SMD / Campuran' : 'SMD / Mixed PCB';
       case boardCustom:
-        return 'Papan Kustom';
+        return isId ? 'Papan Kustom' : 'Custom Board';
       default:
         return code;
     }
