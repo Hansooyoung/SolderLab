@@ -15,13 +15,24 @@ import 'package:solderlab/services/export/export_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  sqfliteFfiInit();
-  databaseFactory = databaseFactoryFfi;
-  AppDatabase.customDbName = inMemoryDatabasePath;
+  late Directory tempDocDir;
 
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (MethodCall methodCall) async {
-    return Directory.systemTemp.path;
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    AppDatabase.customDbName = inMemoryDatabasePath;
+    tempDocDir = Directory.systemTemp.createTempSync('solderlab_int_test_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (MethodCall methodCall) async {
+      return tempDocDir.path;
+    });
+  });
+
+  tearDownAll(() async {
+    await AppDatabase.instance.close();
+    if (tempDocDir.existsSync()) {
+      tempDocDir.deleteSync(recursive: true);
+    }
   });
 
   test('END-TO-END PIPELINE: Image -> Detection -> AI Inference -> SQLite -> Export', () async {

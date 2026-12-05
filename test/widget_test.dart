@@ -8,27 +8,44 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  sqfliteFfiInit();
-  databaseFactory = databaseFactoryFfi;
-  AppDatabase.customDbName = inMemoryDatabasePath;
+  late Directory tempDocDir;
 
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async {
-    return Directory.systemTemp.path;
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    AppDatabase.customDbName = inMemoryDatabasePath;
+    tempDocDir = Directory.systemTemp.createTempSync('solderlab_smoke_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async {
+      return tempDocDir.path;
+    });
   });
 
-  testWidgets('SolderLab App boots up to splash screen smoke test', (WidgetTester tester) async {
-    // Build our app wrapped in ProviderScope and trigger a frame.
+  tearDownAll(() async {
+    await AppDatabase.instance.close();
+    try {
+      if (tempDocDir.existsSync()) {
+        tempDocDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
+  });
+
+  testWidgets('SolderLab App boots through SplashScreen into Home dashboard cleanly', (WidgetTester tester) async {
     await tester.pumpWidget(
       const ProviderScope(
         child: SolderLabApp(),
       ),
     );
-    // Verifikasi tampilan awal splash screen SolderLab
     expect(find.text('SolderLab'), findsOneWidget);
 
-    // Jalankan timer hingga inisialisasi selesai
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 2400));
+    for (int i = 0; i < 40; i++) {
+      if (find.text('Start New Solder Inspection').evaluate().isNotEmpty) break;
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(find.text('Start New Solder Inspection'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

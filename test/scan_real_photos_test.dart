@@ -14,15 +14,26 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  sqfliteFfiInit();
-  databaseFactory = databaseFactoryFfi;
-  AppDatabase.customDbName = inMemoryDatabasePath;
+  late Directory tempDocDir;
 
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(
-    const MethodChannel('plugins.flutter.io/path_provider'),
-    (MethodCall methodCall) async => Directory.systemTemp.path,
-  );
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    AppDatabase.customDbName = inMemoryDatabasePath;
+    tempDocDir = Directory.systemTemp.createTempSync('solderlab_real_photos_');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (MethodCall methodCall) async => tempDocDir.path,
+    );
+  });
+
+  tearDownAll(() async {
+    await AppDatabase.instance.close();
+    if (tempDocDir.existsSync()) {
+      tempDocDir.deleteSync(recursive: true);
+    }
+  });
 
   test(
     'PEMINDAIAN CITRA NYATA: Scan Multi-Fixture PCB Through-Hole & Quality Gate',
