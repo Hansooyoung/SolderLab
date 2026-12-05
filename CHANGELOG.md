@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lib/presentation/widgets/inspection_shared_widgets.dart` deduplicating manual joint override sheets and zoom dialogs across result/detail screens.
 - `test/audit_regression_test.dart` (11 unit/migration/widget regression tests) and upgraded `test/widget_test.dart` full Splash-to-Home boot check plus isolated per-suite temporary directories.
 
+### Removed
+- Unused prototype screen drafts (`lib/presentation/prototypes/figcraft_*.dart`), unused UI helper widgets (`pillowy_card.dart`, `wavy_header.dart`), and unused `csv` dependency from `pubspec.yaml`.
+
 ## [1.0.2-beta.1] - 2026-12-02
 
 ### Added
