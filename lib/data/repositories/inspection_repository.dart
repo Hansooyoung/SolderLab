@@ -212,14 +212,25 @@ class InspectionRepository {
     List<dynamic> whereArgs = [];
 
     if (resultFilter != null && resultFilter.isNotEmpty && resultFilter != 'ALL') {
-      whereClause = 'overall_result = ?';
-      whereArgs.add(resultFilter);
+      final normalizedFilter = resultFilter.toUpperCase();
+      if (normalizedFilter == 'PASS' || normalizedFilter == 'LULUS') {
+        whereClause = "overall_result IN ('PASS', 'LULUS')";
+      } else if (normalizedFilter == 'FAIL' || normalizedFilter == 'REWORK') {
+        whereClause = "overall_result IN ('FAIL', 'REWORK')";
+      } else {
+        whereClause = 'overall_result = ?';
+        whereArgs.add(resultFilter);
+      }
     }
 
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final rawTrim = searchQuery.trim();
       final lowerQ = rawTrim.toLowerCase();
-      final queryParam = '%$rawTrim%';
+      final escapedLike = rawTrim
+          .replaceAll('\\', r'\\')
+          .replaceAll('%', r'\%')
+          .replaceAll('_', r'\_');
+      final queryParam = '%$escapedLike%';
 
       final matchedBoardCodes = _knownBoardCodes.where((code) {
         final enLabel = AppConstants.boardLabel(code, locale: 'en').toLowerCase();
@@ -229,7 +240,8 @@ class InspectionRepository {
             idLabel.contains(lowerQ);
       }).toList();
 
-      String searchExpr = '(inspection_code LIKE ? OR board_type LIKE ? OR notes LIKE ?';
+      String searchExpr =
+          "(inspection_code LIKE ? ESCAPE '\\' OR board_type LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\'";
       final searchArgs = <dynamic>[queryParam, queryParam, queryParam];
       if (matchedBoardCodes.isNotEmpty) {
         final inPlaceholders = List.filled(matchedBoardCodes.length, '?').join(',');
@@ -473,16 +485,24 @@ class InspectionRepository {
       );
 
       for (final joint in updated.joints) {
+        final values = {
+          'result': joint.result,
+          'defect_type_id': joint.defectTypeId,
+          'confidence': joint.confidence,
+        };
         if (joint.id != null) {
           await txn.update(
             'inspection_joints',
-            {
-              'result': joint.result,
-              'defect_type_id': joint.defectTypeId,
-              'confidence': joint.confidence,
-            },
+            values,
             where: 'id = ?',
             whereArgs: [joint.id],
+          );
+        } else {
+          await txn.update(
+            'inspection_joints',
+            values,
+            where: 'inspection_id = ? AND joint_index = ?',
+            whereArgs: [updated.id, joint.jointIndex],
           );
         }
       }

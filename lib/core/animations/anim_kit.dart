@@ -408,15 +408,23 @@ class _SparkPainter extends CustomPainter {
     const pad = 6.0;
     final w = size.width - pad * 2;
     final h = size.height - pad * 2;
+    if (v.length < 2 || w <= 0 || h <= 0) return;
+
     final pts = <Offset>[
-      for (int i = 0; i < v.length; i++) Offset(pad + w * i / (v.length - 1), pad + h * (1 - (v[i].clamp(0, 100)) / 100)),
+      for (int i = 0; i < v.length; i++)
+        Offset(
+          pad + w * i / (v.length - 1),
+          pad + h * (1 - (v[i].isFinite ? v[i].clamp(0.0, 100.0) : 0.0) / 100.0),
+        ),
     ];
     final path = Path()..moveTo(pts.first.dx, pts.first.dy);
     for (int i = 1; i < pts.length; i++) {
       final mid = (pts[i - 1].dx + pts[i].dx) / 2;
       path.cubicTo(mid, pts[i - 1].dy, mid, pts[i].dy, pts[i].dx, pts[i].dy);
     }
-    final metric = path.computeMetrics().first;
+    final metrics = path.computeMetrics().toList();
+    if (metrics.isEmpty || metrics.first.length <= 0) return;
+    final metric = metrics.first;
     final drawn = metric.extractPath(0, metric.length * progress);
 
     final fill = Path.from(drawn);

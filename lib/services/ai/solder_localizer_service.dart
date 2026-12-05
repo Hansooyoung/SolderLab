@@ -123,7 +123,7 @@ class SolderLocalizerService {
     int maxJoints = AppConstants.maxJointsLivePreview,
     SolderModelEngine? modelEngine,
   }) {
-    if (width < 48 || height < 48 || yPlaneBytes.isEmpty) {
+    if (width < 48 || height < 48 || bytesPerRow <= 0 || yPlaneBytes.isEmpty) {
       return const LiveFrameAnalysis(
         boxes: [],
         lightStatus: 'DARK',
@@ -281,12 +281,11 @@ class SolderLocalizerService {
       final gateThr = modelEngine.metadata.gateHead?.threshold ?? 0.45;
       final verified = <NormalizedBoundingBox>[];
       for (final box in proposals) {
-      final px1 = (box.x * tw).floor().clamp(0, tw - 1);
-      final py1 = (box.y * th).floor().clamp(0, th - 1);
-      final pw = math.max(8, (box.width * tw).round()).clamp(1, tw - px1);
-      final ph = math.max(8, (box.height * th).round()).clamp(1, th - py1);
-      if (pw < 8 || ph < 8) continue;
-      final crop = img.copyCrop(liveImg, x: px1, y: py1, width: pw, height: ph);
+        final pw = math.max(8, (box.width * tw).round()).clamp(8, tw);
+        final ph = math.max(8, (box.height * th).round()).clamp(8, th);
+        final px1 = (box.x * tw).floor().clamp(0, tw - pw);
+        final py1 = (box.y * th).floor().clamp(0, th - ph);
+        final crop = img.copyCrop(liveImg, x: px1, y: py1, width: pw, height: ph);
         final solderScore = modelEngine.predictSolderGateScore(crop);
         if (solderScore >= gateThr) {
           verified.add(box);

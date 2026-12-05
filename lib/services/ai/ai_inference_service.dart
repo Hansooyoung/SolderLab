@@ -68,6 +68,8 @@ class SoldyBackgroundWorker {
   final SolderModelMetadata metadata;
   Isolate? _isolate;
   ReceivePort? _hostPort;
+  ReceivePort? _errorPort;
+  ReceivePort? _exitPort;
   SendPort? _workerPort;
   Completer<void>? _readyCompleter;
   int _nextReqId = 1;
@@ -77,6 +79,28 @@ class SoldyBackgroundWorker {
 
   SoldyBackgroundWorker({required this.metadata});
 
+  void _failAllPending(Object error) {
+    final pendingList = _pending.values.toList();
+    _pending.clear();
+    for (final entry in pendingList) {
+      if (!entry.completer.isCompleted) {
+        entry.completer.completeError(error);
+      }
+    }
+  }
+
+  void _cleanupPortsAndIsolate() {
+    _workerPort = null;
+    _hostPort?.close();
+    _hostPort = null;
+    _errorPort?.close();
+    _errorPort = null;
+    _exitPort?.close();
+    _exitPort = null;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+  }
+
   Future<void> _ensureStarted() async {
     if (_disposed) throw StateError('SoldyBackgroundWorker is disposed');
     if (_workerPort != null) return;
@@ -85,7 +109,11 @@ class SoldyBackgroundWorker {
     final ready = Completer<void>();
     _readyCompleter = ready;
     final hostPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final exitPort = ReceivePort();
     _hostPort = hostPort;
+    _errorPort = errorPort;
+    _exitPort = exitPort;
 
     hostPort.listen((dynamic message) {
       if (message is SendPort) {
@@ -108,8 +136,31 @@ class SoldyBackgroundWorker {
       }
     });
 
+    errorPort.listen((dynamic err) {
+      final stateErr = StateError('SoldyBackgroundWorker uncaught isolate error: $err');
+      if (!ready.isCompleted) ready.completeError(stateErr);
+      _readyCompleter = null;
+      _cleanupPortsAndIsolate();
+      _failAllPending(stateErr);
+    });
+
+    exitPort.listen((dynamic _) {
+      if (!_disposed) {
+        final exitErr = StateError('SoldyBackgroundWorker exited unexpectedly');
+        if (!ready.isCompleted) ready.completeError(exitErr);
+        _readyCompleter = null;
+        _cleanupPortsAndIsolate();
+        _failAllPending(exitErr);
+      }
+    });
+
     try {
-      _isolate = await Isolate.spawn(_workerEntryPoint, (hostPort.sendPort, metadata));
+      _isolate = await Isolate.spawn(
+        _workerEntryPoint,
+        (hostPort.sendPort, metadata),
+        onError: errorPort.sendPort,
+        onExit: exitPort.sendPort,
+      );
       if (_disposed) {
         await dispose();
         throw StateError('SoldyBackgroundWorker disposed during startup');
@@ -117,6 +168,11 @@ class SoldyBackgroundWorker {
       await ready.future;
     } catch (e) {
       if (!ready.isCompleted) ready.completeError(e);
+      if (!_disposed) {
+        _readyCompleter = null;
+        _cleanupPortsAndIsolate();
+        _failAllPending(e);
+      }
       rethrow;
     }
   }
@@ -134,11 +190,13 @@ class SoldyBackgroundWorker {
     int maxJoints = AppConstants.maxJointsLivePreview,
   }) async {
     await _ensureStarted();
+    final port = _workerPort;
+    if (_disposed || port == null) throw StateError('SoldyBackgroundWorker unavailable');
     final int id = _nextReqId++;
     final completer = Completer<dynamic>();
     _pending[id] = (completer: completer, onProgress: null);
 
-    _workerPort!.send({
+    port.send({
       'id': id,
       'cmd': 'live',
       'y': TransferableTypedData.fromList([yPlaneBytes]),
@@ -163,11 +221,13 @@ class SoldyBackgroundWorker {
     String locale = 'en',
   }) async {
     await _ensureStarted();
+    final port = _workerPort;
+    if (_disposed || port == null) throw StateError('SoldyBackgroundWorker unavailable');
     final int id = _nextReqId++;
     final completer = Completer<dynamic>();
     _pending[id] = (completer: completer, onProgress: null);
 
-    _workerPort!.send({
+    port.send({
       'id': id,
       'cmd': 'precheck',
       'raw': TransferableTypedData.fromList([rawBytes]),
@@ -197,11 +257,13 @@ class SoldyBackgroundWorker {
     void Function(int done, int total)? onProgress,
   }) async {
     await _ensureStarted();
+    final port = _workerPort;
+    if (_disposed || port == null) throw StateError('SoldyBackgroundWorker unavailable');
     final int id = _nextReqId++;
     final completer = Completer<dynamic>();
     _pending[id] = (completer: completer, onProgress: onProgress);
 
-    _workerPort!.send({
+    port.send({
       'id': id,
       'cmd': 'inspect',
       'raw': TransferableTypedData.fromList([rawImageBytes]),
@@ -225,18 +287,9 @@ class SoldyBackgroundWorker {
 
   Future<void> dispose() async {
     _disposed = true;
-    final pendingList = _pending.values.toList();
-    _pending.clear();
-    for (final entry in pendingList) {
-      if (!entry.completer.isCompleted) {
-        entry.completer.completeError(StateError('SoldyBackgroundWorker disposed'));
-      }
-    }
-    _workerPort = null;
-    _hostPort?.close();
-    _hostPort = null;
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
+    _readyCompleter = null;
+    _failAllPending(StateError('SoldyBackgroundWorker disposed'));
+    _cleanupPortsAndIsolate();
   }
 
   static void _workerEntryPoint((SendPort, SolderModelMetadata) init) {

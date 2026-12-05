@@ -26,11 +26,21 @@ class NormalizedBoundingBox {
 
   /// Buat Bounding Box dari Rect piksel dan ukuran gambar
   factory NormalizedBoundingBox.fromPixelRect(Rect rect, Size imageSize) {
+    if (!imageSize.width.isFinite ||
+        !imageSize.height.isFinite ||
+        imageSize.width <= 0 ||
+        imageSize.height <= 0) {
+      return const NormalizedBoundingBox(x: 0.0, y: 0.0, width: 0.0, height: 0.0);
+    }
+    final double left = (rect.left / imageSize.width).clamp(0.0, 1.0);
+    final double top = (rect.top / imageSize.height).clamp(0.0, 1.0);
+    final double right = (rect.right / imageSize.width).clamp(left, 1.0);
+    final double bottom = (rect.bottom / imageSize.height).clamp(top, 1.0);
     return NormalizedBoundingBox(
-      x: (rect.left / imageSize.width).clamp(0.0, 1.0),
-      y: (rect.top / imageSize.height).clamp(0.0, 1.0),
-      width: (rect.width / imageSize.width).clamp(0.0, 1.0),
-      height: (rect.height / imageSize.height).clamp(0.0, 1.0),
+      x: left,
+      y: top,
+      width: (right - left).clamp(0.0, 1.0 - left),
+      height: (bottom - top).clamp(0.0, 1.0 - top),
     );
   }
 
