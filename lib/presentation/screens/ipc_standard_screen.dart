@@ -6,7 +6,8 @@ import '../../core/theme/app_theme.dart';
 
 /// IpcStandardScreen: Kamus Standar Solder (Visual Quality Reference & IPC-A-610 Guide)
 class IpcStandardScreen extends ConsumerWidget {
-  const IpcStandardScreen({super.key});
+  final bool isStandalone;
+  const IpcStandardScreen({super.key, this.isStandalone = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -16,36 +17,56 @@ class IpcStandardScreen extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
+      appBar: isStandalone
+          ? AppBar(
+              backgroundColor: AppTheme.warmEggshell,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.slateBlue),
+                onPressed: () => Navigator.pop(context),
+              ),
+              title: Text(
+                ref.tr('ipcTitle'),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.slateBlueDark,
+                ),
+              ),
+            )
+          : null,
       body: ListView(
-        padding: EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 120 + bottomInset),
+        padding: EdgeInsets.only(left: 20, right: 20, top: 8, bottom: (isStandalone ? 24 : 120) + bottomInset),
         children: [
-          // Header Judul
-          FadeSlideIn(
-            index: 0,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  ref.tr('ipcTitle'),
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: AppTheme.slateBlueDark,
-                    letterSpacing: -0.4,
+          if (!isStandalone) ...[
+            // Header Judul
+            FadeSlideIn(
+              index: 0,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    ref.tr('ipcTitle'),
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: AppTheme.slateBlueDark,
+                      letterSpacing: -0.4,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  ref.tr('ipcSubtitle'),
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppTheme.textSecondary,
+                  const SizedBox(height: 4),
+                  Text(
+                    ref.tr('ipcSubtitle'),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
+          ],
 
           // 1. Card 0: Acuan Mutu Sempurna (Soft Sky Highlight)
           FadeSlideIn(

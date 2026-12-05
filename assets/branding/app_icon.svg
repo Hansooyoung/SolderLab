@@ -1,20 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <!-- Soft Ambient Icon Drop Shadow -->
-    <filter id="iconSoftShadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#52738D" flood-opacity="0.18"/>
-    </filter>
-
-    <!-- Volumetric Mascot Drop Shadow -->
-    <filter id="mascotVolumetricShadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#243746" flood-opacity="0.22"/>
-    </filter>
-
-    <!-- Glass Refraction Filter for Goggles -->
-    <filter id="glassSheen" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#FFFFFF" flood-opacity="0.6"/>
-    </filter>
-
     <!-- 1. Rich Solder Body Radial/Linear Volumetric Gradient -->
     <radialGradient id="body3D" cx="38%" cy="32%" r="68%">
       <stop offset="0%" stop-color="#99BDD8"/>
@@ -85,7 +70,8 @@
   <!-- 1. BASE CANVAS (Tactile Pillowy Warm Vanilla Squircle)            -->
   <!-- ================================================================= -->
   <!-- Base Shadow & Fill -->
-  <rect x="16" y="16" width="480" height="480" rx="116" fill="#FAF8EE" filter="url(#iconSoftShadow)"/>
+  <rect x="16" y="24" width="480" height="480" rx="116" fill="#52738D" opacity="0.10"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="#FAF8EE"/>
   
   <!-- Subtle Tactile Inner Glow & Bevel Ring -->
   <g clip-path="url(#squircleBevelClip)">
@@ -139,7 +125,7 @@
   <!-- 4. HERO SOLDY VOLUMETRIC SOLDER BODY                              -->
   <!-- ================================================================= -->
   <!-- Core 3D Body -->
-  <path d="M 256 80 C 148 218, 104 278, 104 348 C 104 430, 172 452, 256 452 C 340 452, 408 430, 408 348 C 408 278, 364 218, 256 80 Z" fill="url(#body3D)" filter="url(#mascotVolumetricShadow)"/>
+  <path d="M 256 80 C 148 218, 104 278, 104 348 C 104 430, 172 452, 256 452 C 340 452, 408 430, 408 348 C 408 278, 364 218, 256 80 Z" fill="url(#body3D)"/>
 
   <!-- Bottom Rim Light (Soft Sky ground bounce) -->
   <path d="M 104 348 C 104 430, 172 452, 256 452 C 340 452, 408 430, 408 348 C 390 420, 330 442, 256 442 C 182 442, 122 420, 104 348 Z" fill="url(#rimLightGrad)"/>
@@ -287,10 +273,12 @@
   <!-- 9. TACTILE FLOATING SPARKLES (✦) & MICRO SOLDER BEADS             -->
   <!-- ================================================================= -->
   <!-- Tiny Floating Micro Solder Beads (Playful Liquid Character) -->
-  <circle cx="395" cy="220" r="6" fill="url(#body3D)" filter="url(#mascotVolumetricShadow)"/>
+  <circle cx="395" cy="224" r="6" fill="#243746" opacity="0.16"/>
+  <circle cx="395" cy="220" r="6" fill="url(#body3D)"/>
   <circle cx="393" cy="218" r="2" fill="#FFFFFF" opacity="0.8"/>
   
-  <circle cx="95" cy="290" r="4.5" fill="url(#body3D)" filter="url(#mascotVolumetricShadow)"/>
+  <circle cx="95" cy="293" r="4.5" fill="#243746" opacity="0.16"/>
+  <circle cx="95" cy="290" r="4.5" fill="url(#body3D)"/>
   <circle cx="93" cy="288" r="1.5" fill="#FFFFFF" opacity="0.8"/>
 
   <!-- Stardust Sparkles with Center Glints -->

@@ -15,6 +15,7 @@ import '../../services/ai/ai_inference_service.dart';
 import '../../services/ai/solder_localizer_service.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/bounding_box_overlay.dart';
+import '../widgets/inspection_shared_widgets.dart';
 import 'joint_review_screen.dart';
 import 'permission_screen.dart';
 
@@ -51,6 +52,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
   List<NormalizedBoundingBox> _activeBoxes = [];
   bool _isProcessingLiveFrame = false;
+  bool _isCameraTransitioning = false;
   DateTime _lastFrameTime = DateTime.now();
   int _sensorOrientation = 90;
   AIInferenceService? _aiService;
@@ -128,6 +130,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   }
 
   Future<void> _initCamera() async {
+    if (_isCameraTransitioning) return;
+    _isCameraTransitioning = true;
+    CameraController? pendingCtrl;
     try {
       bool granted = true;
       try {
@@ -171,9 +176,11 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         enableAudio: false,
         imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
       );
-      _cameraController = ctrl;
+      pendingCtrl = ctrl;
 
       await ctrl.initialize();
+      _cameraController = ctrl;
+      pendingCtrl = null;
 
       try {
         await ctrl.setFocusMode(FocusMode.auto);
@@ -191,9 +198,16 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         });
       }
     } catch (e) {
+      if (pendingCtrl != null) {
+        try {
+          await pendingCtrl.dispose();
+        } catch (_) {}
+      }
       if (mounted) {
         _showErrorDialog(ref.tr('cameraInitFailedTitle'), '$e');
       }
+    } finally {
+      _isCameraTransitioning = false;
     }
   }
 
@@ -332,6 +346,30 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     }
   }
 
+  Future<CapturePrecheckResult> _runCapturePrecheck({
+    required String capturePath,
+    required String locale,
+  }) async {
+    final bytes = await File(capturePath).readAsBytes();
+    final blurThreshold = await ref.read(repositoryProvider).getDoubleSetting(
+          'blur_threshold',
+          AppConstants.defaultBlurThreshold,
+        );
+    final appDir = await getApplicationDocumentsDirectory();
+    final stagingDirPath = '${appDir.path}/qc_staging';
+    final AIInferenceService aiService = _aiService ?? (await ref.read(aiServiceProvider.future));
+    _aiService = aiService;
+
+    return AIInferenceService.precheckAndDetectCapture(
+      rawBytes: bytes,
+      stagingDirPath: stagingDirPath,
+      blurThreshold: blurThreshold,
+      metadata: aiService.modelEngine.metadata,
+      worker: aiService.worker,
+      locale: locale,
+    );
+  }
+
   Future<void> _captureAndAnalyze() async {
     if (_cameraController == null || !_cameraController!.value.isInitialized || _isProcessing) {
       return;
@@ -345,6 +383,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     String? rawCapturePath;
     String? optimizedStagingPath;
     bool navigatedToReview = false;
+    CameraRescanRequest? rescanRequest;
 
     try {
       final locale = ref.read(localeProvider);
@@ -352,25 +391,9 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
       final XFile photoFile = await _cameraController!.takePicture();
       rawCapturePath = photoFile.path;
-      final bytes = await File(rawCapturePath).readAsBytes();
 
-      final blurThreshold = await ref.read(repositoryProvider).getDoubleSetting(
-            'blur_threshold',
-            AppConstants.defaultBlurThreshold,
-          );
-      final appDir = await getApplicationDocumentsDirectory();
-      final stagingDirPath = '${appDir.path}/qc_staging';
-
-      // Pastikan Soldy-Net-V7 metadata & worker persisten siap (never null)
-      final AIInferenceService aiService = _aiService ?? (await ref.read(aiServiceProvider.future));
-      _aiService = aiService;
-
-      final precheck = await AIInferenceService.precheckAndDetectCapture(
-        rawBytes: bytes,
-        stagingDirPath: stagingDirPath,
-        blurThreshold: blurThreshold,
-        metadata: aiService.modelEngine.metadata,
-        worker: aiService.worker,
+      final precheck = await _runCapturePrecheck(
+        capturePath: rawCapturePath,
         locale: locale,
       );
       optimizedStagingPath = precheck.optimizedImagePath;
@@ -436,7 +459,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
       if (!mounted) return;
       navigatedToReview = true;
-      await Navigator.push(
+      rescanRequest = await Navigator.push<CameraRescanRequest>(
         context,
         SolderPageRoute(
           builder: (_) => JointReviewScreen(
@@ -449,13 +472,15 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         ),
       );
 
-      if (mounted) {
+      if (rescanRequest == null && mounted) {
+        setState(() => _isProcessing = false);
         await _initCamera();
       }
     } catch (e) {
       if (mounted) {
         _showErrorDialog(ref.tr('analysisFailedTitle'), '$e');
         if (navigatedToReview && _cameraController == null) {
+          setState(() => _isProcessing = false);
           await _initCamera();
         } else {
           _startLiveStreamDetection();
@@ -469,6 +494,20 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           _isProcessing = false;
         });
       }
+    }
+
+    if (rescanRequest != null && mounted) {
+      final req = rescanRequest;
+      Navigator.pushReplacement(
+        context,
+        SolderPageRoute(
+          builder: (_) => CameraScanScreen(
+            isRework: req.isRework,
+            parentInspectionId: req.parentInspectionId,
+            boardType: req.boardType,
+          ),
+        ),
+      );
     }
   }
 

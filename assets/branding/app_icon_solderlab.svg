@@ -1,8 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <filter id="clean_shadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#52738D" flood-opacity="0.18"/>
-    </filter>
     <linearGradient id="clean_body" x1="0.2" y1="0" x2="0.8" y2="1">
       <stop offset="0%" stop-color="#7294B0"/>
       <stop offset="50%" stop-color="#52738D"/>
@@ -26,7 +23,7 @@
   <path d="M 307 398 C 292 416, 282 436, 312 436 C 337 436, 322 416, 307 398 Z" fill="#3A556B"/>
 
   <!-- Main Hero Solder Droplet Body (Soldy) -->
-  <path d="M 256 82 C 148 220, 105 278, 105 348 C 105 428, 172 450, 256 450 C 340 450, 407 428, 407 348 C 407 278, 364 220, 256 82 Z" fill="url(#clean_body)" filter="url(#clean_shadow)"/>
+  <path d="M 256 82 C 148 220, 105 278, 105 348 C 105 428, 172 450, 256 450 C 340 450, 407 428, 407 348 C 407 278, 364 220, 256 82 Z" fill="url(#clean_body)"/>
 
   <!-- 3D Specular Highlight Curve on Body -->
   <path d="M 256 110 C 185 220, 145 278, 142 342 C 140 278, 180 214, 256 110 Z" fill="#FFFFFF" opacity="0.36"/>

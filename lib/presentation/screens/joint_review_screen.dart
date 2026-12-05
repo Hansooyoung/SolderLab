@@ -168,6 +168,21 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
       }
     }
 
+    if (clickedIndex == -1 && _boxes.length >= AppConstants.maxJointsPerScan) {
+      final isId = ref.read(localeProvider) == 'id';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isId
+                ? 'Maksimal ${AppConstants.maxJointsPerScan} titik solder per pemindaian.'
+                : 'Maximum of ${AppConstants.maxJointsPerScan} solder points per scan reached.',
+          ),
+          backgroundColor: AppTheme.slateBlue,
+        ),
+      );
+      return;
+    }
+
     setState(() {
       if (clickedIndex != -1) {
         _boxes.removeAt(clickedIndex);

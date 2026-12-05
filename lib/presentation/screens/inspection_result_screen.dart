@@ -8,7 +8,6 @@ import '../../core/constants/app_constants.dart';
 import '../../core/localization/app_strings.dart';
 import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
-import '../../data/models/defect_type_model.dart';
 import '../../data/models/inspection_joint_model.dart';
 import '../../data/models/inspection_model.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
@@ -16,6 +15,7 @@ import '../../features/shared/widgets/soldy_coach_banner.dart';
 import '../../services/ai/ai_inference_service.dart';
 import '../../services/export/export_service.dart';
 import '../providers/inspection_providers.dart';
+import '../widgets/inspection_shared_widgets.dart';
 import '../widgets/status_chip.dart';
 import 'camera_scan_screen.dart';
 
@@ -83,7 +83,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     try {
       final repo = ref.read(repositoryProvider);
       final id = await repo.saveInspection(_currentInspection!);
-      _currentInspection = _currentInspection!.copyWith(id: id);
+      final persisted = await repo.getInspectionById(id);
+      if (!mounted) return;
+      _currentInspection = persisted ?? _currentInspection!.copyWith(id: id);
 
       ref.invalidate(statisticsProvider);
       ref.invalidate(inspectionsListProvider);
@@ -93,14 +95,12 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         _isSaved = true;
       });
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(ref.tr('saveSuccessSnack')),
-            backgroundColor: AppTheme.slateBlue,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ref.tr('saveSuccessSnack')),
+          backgroundColor: AppTheme.slateBlue,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -119,84 +119,18 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     }
   }
 
-  static const List<DefectTypeModel> _fallbackDefectTypes = [
-    DefectTypeModel(id: 1, defectCode: 'PASS_NORMAL', defectName: 'Normal Solder Joint', description: 'Ideal concave meniscus', category: 'CONFORMANCE', qualityStatus: 'PASS'),
-    DefectTypeModel(id: 2, defectCode: 'D1_BRIDGE', defectName: 'Solder Bridging', description: 'Short circuit across pads', category: 'VOLUME', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 3, defectCode: 'D2_COLD', defectName: 'Cold / Disturbed Solder', description: 'Dull or fractured surface', category: 'THERMAL', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 4, defectCode: 'D3_INSUFFICIENT', defectName: 'Insufficient Wetting / Solder', description: 'Starved solder wetting', category: 'WETTING', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 5, defectCode: 'D4_EXCESS', defectName: 'Excess Solder', description: 'Excessive bulbous tin', category: 'VOLUME', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 6, defectCode: 'D5_PINHOLE', defectName: 'Pin Holes / Blow Holes', description: 'Microscopic gas void', category: 'THERMAL', qualityStatus: 'FAIL'),
-  ];
-
   Future<void> _overrideJointStatus(int jointListIndex) async {
     final insp = _currentInspection;
     if (insp == null) return;
     final locale = ref.read(localeProvider);
-    final isId = locale == 'id';
     final joint = insp.joints[jointListIndex];
-    final defectTypes = ref.read(defectTypesProvider).value ?? _fallbackDefectTypes;
+    final defectTypes = ref.read(defectTypesProvider).value ?? defaultFallbackDefectTypes;
 
-    final selected = await showModalBottomSheet<DefectTypeModel>(
+    final selected = await showJointOverrideSheet(
       context: context,
-      backgroundColor: Colors.white,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        final currentLabel = joint.defectType?.defectCode != null
-            ? AppStrings.defectName(joint.defectType!.defectCode, locale, fallback: joint.defectType!.defectName)
-            : joint.result;
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isId
-                      ? 'Koreksi Manual • Kaki #${joint.jointIndex}'
-                      : 'Manual Override • Joint #${joint.jointIndex}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.slateBlueDark,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isId
-                      ? 'Prediksi AI: $currentLabel (${(joint.confidence * 100).toStringAsFixed(0)}%)'
-                      : 'AI Prediction: $currentLabel (${(joint.confidence * 100).toStringAsFixed(0)}%)',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 12),
-                ...defectTypes.map((dt) {
-                  final isPassOption = dt.isPass;
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      isPassOption ? Icons.check_circle_outline_rounded : Icons.warning_amber_rounded,
-                      color: isPassOption ? AppTheme.passGreen : AppTheme.failRed,
-                    ),
-                    title: Text(
-                      AppStrings.defectName(dt.defectCode, locale, fallback: dt.defectName),
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-                    ),
-                    subtitle: Text(
-                      dt.defectCode,
-                      style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                    ),
-                    onTap: () => Navigator.pop(ctx, dt),
-                  );
-                }),
-              ],
-            ),
-          ),
-        );
-      },
+      joint: joint,
+      defectTypes: defectTypes,
+      locale: locale,
     );
 
     if (selected == null || !mounted) return;
@@ -243,10 +177,21 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     });
 
     if (_isSaved && updatedInspection.id != null) {
-      await ref.read(repositoryProvider).updateInspectionReview(updatedInspection);
-      ref.invalidate(statisticsProvider);
-      ref.invalidate(inspectionsListProvider);
-      ref.invalidate(yieldTrendProvider);
+      try {
+        await ref.read(repositoryProvider).updateInspectionReview(updatedInspection);
+        ref.invalidate(statisticsProvider);
+        ref.invalidate(inspectionsListProvider);
+        ref.invalidate(yieldTrendProvider);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${ref.tr('saveFailSnack')}: $e'),
+              backgroundColor: AppTheme.failRed,
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -280,19 +225,29 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
   Future<void> _handleRetakeOrRework() async {
     if (!_isSaved && _currentInspection != null) {
       await _saveToDatabase();
+      if (!_isSaved || !mounted) return;
     }
     if (!mounted) return;
     final isFail = !(_currentInspection?.isPass ?? true);
-    Navigator.pushReplacement(
-      context,
-      SolderPageRoute(
-        builder: (_) => CameraScanScreen(
-          isRework: isFail,
-          parentInspectionId: isFail ? _currentInspection?.id : null,
-          boardType: _currentInspection?.boardType ?? AppConstants.boardGeneralPcb,
-        ),
-      ),
+    final req = CameraRescanRequest(
+      isRework: isFail,
+      parentInspectionId: isFail ? _currentInspection?.id : null,
+      boardType: _currentInspection?.boardType ?? AppConstants.boardGeneralPcb,
     );
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context, req);
+    } else {
+      Navigator.pushReplacement(
+        context,
+        SolderPageRoute(
+          builder: (_) => CameraScanScreen(
+            isRework: req.isRework,
+            parentInspectionId: req.parentInspectionId,
+            boardType: req.boardType,
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -742,30 +697,10 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
   }
 
   void _openFullImageDialog(BuildContext context, String imagePath) {
-    showDialog<void>(
+    showInspectionImageDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(12),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.5,
-              child: Image.file(File(imagePath), fit: BoxFit.contain),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                onPressed: () => Navigator.pop(ctx),
-              ),
-            ),
-          ],
-        ),
-      ),
+      imagePath: imagePath,
+      errorText: ref.tr('imageLoadFailed'),
     );
   }
 

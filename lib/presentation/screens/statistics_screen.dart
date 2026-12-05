@@ -386,7 +386,7 @@ class StatisticsScreen extends ConsumerWidget {
                   onTap: () {
                     Navigator.push(
                       context,
-                      SolderPageRoute(builder: (_) => const IpcStandardScreen()),
+                      SolderPageRoute(builder: (_) => const IpcStandardScreen(isStandalone: true)),
                     );
                   },
                   child: Container(

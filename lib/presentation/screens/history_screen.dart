@@ -12,15 +12,25 @@ import 'inspection_detail_screen.dart';
 
 /// HistoryScreen: Layar Riwayat Pemeriksaan SolderLab (Search, Filter, Full Export)
 class HistoryScreen extends ConsumerStatefulWidget {
-  const HistoryScreen({super.key});
+  final bool isStandalone;
+  const HistoryScreen({super.key, this.isStandalone = false});
 
   @override
   ConsumerState<HistoryScreen> createState() => _HistoryScreenState();
 }
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
-  String _searchQuery = '';
-  final TextEditingController _searchController = TextEditingController();
+  late String _searchQuery;
+  late final TextEditingController _searchController;
+  bool _isExportingCsv = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialSearch = ref.read(historySearchProvider);
+    _searchQuery = initialSearch.trim().toLowerCase();
+    _searchController = TextEditingController(text: initialSearch);
+  }
 
   @override
   void dispose() {
@@ -29,34 +39,49 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   }
 
   Future<void> _exportAllCsv(String locale) async {
+    if (_isExportingCsv) return;
+    setState(() => _isExportingCsv = true);
     final isId = locale == 'id';
-    final allList = await ref.read(repositoryProvider).getInspections(limit: null);
-    if (!mounted) return;
-    if (allList.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ref.tr('noHistoryToExport'))),
+    try {
+      final allList = await ref.read(repositoryProvider).getInspections(limit: null);
+      if (!mounted) return;
+      if (allList.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ref.tr('noHistoryToExport'))),
+        );
+        return;
+      }
+      final path = await ExportService.exportToCsv(allList, locale: locale);
+      final shared = await ExportService.shareExportFile(
+        path,
+        mimeType: 'text/csv',
+        title: ref.tr('shareCsvTitle'),
       );
-      return;
-    }
-    final path = await ExportService.exportToCsv(allList, locale: locale);
-    final shared = await ExportService.shareExportFile(
-      path,
-      mimeType: 'text/csv',
-      title: ref.tr('shareCsvTitle'),
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          shared
-              ? (isId
-                  ? 'Membuka pilihan simpan/bagikan CSV (${allList.length} sesi).'
-                  : 'Opening CSV share / save sheet (${allList.length} records).')
-              : (isId ? 'Riwayat diekspor ke: $path' : 'History exported to: $path'),
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            shared
+                ? (isId
+                    ? 'Membuka pilihan simpan/bagikan CSV (${allList.length} sesi).'
+                    : 'Opening CSV share / save sheet (${allList.length} records).')
+                : (isId ? 'Riwayat diekspor ke: $path' : 'History exported to: $path'),
+          ),
+          backgroundColor: AppTheme.slateBlue,
         ),
-        backgroundColor: AppTheme.slateBlue,
-      ),
-    );
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${ref.tr('exportFailed')}: $e'),
+            backgroundColor: AppTheme.failRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isExportingCsv = false);
+    }
   }
 
   @override
@@ -67,8 +92,35 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final historyAsync = ref.watch(inspectionsListProvider);
     final currentFilter = ref.watch(historyFilterProvider);
 
+    final listBottomPad = (widget.isStandalone ? 24.0 : 120.0) + bottomInset;
+
     return Scaffold(
       backgroundColor: AppTheme.warmEggshell,
+      appBar: widget.isStandalone
+          ? AppBar(
+              backgroundColor: AppTheme.warmEggshell,
+              elevation: 0,
+              leading: IconButton(
+                icon: const Icon(Icons.arrow_back_rounded, color: AppTheme.slateBlue),
+                onPressed: () => Navigator.pop(context),
+              ),
+              title: Text(
+                ref.tr('historyTitle'),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.slateBlueDark,
+                ),
+              ),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.file_download_outlined, color: AppTheme.slateBlue),
+                  tooltip: ref.tr('exportAllCsvTooltip'),
+                  onPressed: _isExportingCsv ? null : () => _exportAllCsv(locale),
+                ),
+              ],
+            )
+          : null,
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -79,30 +131,32 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          ref.tr('historyTitle'),
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: AppTheme.slateBlueDark,
-                            letterSpacing: -0.4,
+                  if (!widget.isStandalone) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            ref.tr('historyTitle'),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              color: AppTheme.slateBlueDark,
+                              letterSpacing: -0.4,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.file_download_outlined, color: AppTheme.slateBlue),
-                        tooltip: ref.tr('exportAllCsvTooltip'),
-                        onPressed: () => _exportAllCsv(locale),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
+                        IconButton(
+                          icon: const Icon(Icons.file_download_outlined, color: AppTheme.slateBlue),
+                          tooltip: ref.tr('exportAllCsvTooltip'),
+                          onPressed: _isExportingCsv ? null : () => _exportAllCsv(locale),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                  ],
                   Text(
                     ref.tr('historySubtitle'),
                     style: const TextStyle(
@@ -144,12 +198,16 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                         ),
                         if (_searchQuery.isNotEmpty)
                           GestureDetector(
+                            behavior: HitTestBehavior.opaque,
                             onTap: () {
                               _searchController.clear();
                               setState(() => _searchQuery = '');
                               ref.read(historySearchProvider.notifier).setSearch('');
                             },
-                            child: const Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Icon(Icons.close_rounded, size: 18, color: AppTheme.textMuted),
+                            ),
                           ),
                       ],
                     ),
@@ -193,7 +251,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
                   if (filtered.isEmpty) {
                     return Padding(
-                      padding: EdgeInsets.fromLTRB(24, 16, 24, 120 + bottomInset),
+                      padding: EdgeInsets.fromLTRB(24, 16, 24, listBottomPad),
                       child: Center(
                         child: SoldyCoachBanner(
                           mood: SoldyMood.idle,
@@ -214,7 +272,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   }
 
                   return ListView.separated(
-                    padding: EdgeInsets.only(left: 20, right: 20, top: 6, bottom: 120 + bottomInset),
+                    padding: EdgeInsets.only(left: 20, right: 20, top: 6, bottom: listBottomPad),
                     itemCount: filtered.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
@@ -225,7 +283,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                       return FadeSlideIn(
                         index: index % 8,
                         child: Dismissible(
-                          key: Key('history_${item.id}'),
+                          key: ValueKey('history_${item.id ?? item.inspectionCode}'),
                           direction: DismissDirection.endToStart,
                           background: Container(
                             alignment: Alignment.centerRight,

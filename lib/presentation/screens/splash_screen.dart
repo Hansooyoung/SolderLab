@@ -58,16 +58,17 @@ class _SplashScreenState extends ConsumerState<SplashScreen> with SingleTickerPr
     _progressController.forward();
 
     try {
-      // Inisialisasi basis data SQLite lokal & AI Service
+      // Jalankan inisialisasi DB/AI paralel dengan animasi pembuka minimal 2.2 detik
       await Future.wait([
         AppDatabase.instance.database,
         ref.read(aiServiceProvider.future),
+        Future.delayed(const Duration(milliseconds: 2250)),
       ]);
     } catch (e, st) {
       developer.log('Inisialisasi awal Splash mengalami kendala: $e', name: 'SplashScreen', stackTrace: st);
+      await Future.delayed(const Duration(milliseconds: 2250));
     }
 
-    await Future.delayed(const Duration(milliseconds: 2400));
     if (!mounted) return;
 
     Navigator.pushReplacement(

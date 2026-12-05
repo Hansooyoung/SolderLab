@@ -34,6 +34,11 @@ class DashboardScreen extends ConsumerWidget {
           ref.invalidate(statisticsProvider);
           ref.invalidate(inspectionsListProvider);
           ref.invalidate(yieldTrendProvider);
+          await Future.wait([
+            ref.read(statisticsProvider.future),
+            ref.read(inspectionsListProvider.future),
+            ref.read(yieldTrendProvider.future),
+          ]);
         },
         child: ListView(
           padding: EdgeInsets.only(left: 20, right: 20, top: 8, bottom: 120 + bottomInset),
@@ -149,7 +154,9 @@ class DashboardScreen extends ConsumerWidget {
                             child: _buildKpiBox(
                               title: ref.tr('boardsInspected'),
                               numericValue: totalBoards.toDouble(),
-                              suffix: ref.tr('boardSuffix'),
+                              suffix: isId
+                                  ? ' Papan'
+                                  : (totalBoards == 1 ? ' Board' : ' Boards'),
                               subtitle: ref.tr('accumulatedBoards'),
                               icon: Icons.memory_rounded,
                             ),
@@ -159,7 +166,9 @@ class DashboardScreen extends ConsumerWidget {
                             child: _buildKpiBox(
                               title: ref.tr('solderJoints'),
                               numericValue: totalJoints.toDouble(),
-                              suffix: ref.tr('jointSuffix'),
+                              suffix: isId
+                                  ? ' Kaki'
+                                  : (totalJoints == 1 ? ' Joint' : ' Joints'),
                               subtitle: ref.tr('padsEvaluated'),
                               icon: Icons.grain_rounded,
                             ),
@@ -374,7 +383,7 @@ class DashboardScreen extends ConsumerWidget {
                     onTap: () {
                       Navigator.push(
                         context,
-                        SolderPageRoute(builder: (_) => const HistoryScreen()),
+                        SolderPageRoute(builder: (_) => const HistoryScreen(isStandalone: true)),
                       );
                     },
                     child: Padding(
@@ -426,12 +435,14 @@ class DashboardScreen extends ConsumerWidget {
                       index: 5 + index,
                       child: PressableScale(
                         onTap: () {
-                          Navigator.push(
-                            context,
-                            SolderPageRoute(
-                              builder: (_) => InspectionDetailScreen(inspectionId: item.id!),
-                            ),
-                          );
+                          if (item.id != null) {
+                            Navigator.push(
+                              context,
+                              SolderPageRoute(
+                                builder: (_) => InspectionDetailScreen(inspectionId: item.id!),
+                              ),
+                            );
+                          }
                         },
                         child: Container(
                           padding: const EdgeInsets.all(14),

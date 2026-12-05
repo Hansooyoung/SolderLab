@@ -94,6 +94,12 @@ class MainActivity : FlutterActivity() {
 
             val shareDir = File(filesDir, "exports")
             if (!shareDir.exists()) shareDir.mkdirs()
+            // Keep share directory bounded so shared copies do not accumulate
+            shareDir.listFiles()
+                ?.filter { it.isFile }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(4)
+                ?.forEach { it.delete() }
             val stagedFile = File(shareDir, srcFile.name).canonicalFile
             if (!stagedFile.path.startsWith(shareDir.canonicalPath + File.separator)) {
                 return false

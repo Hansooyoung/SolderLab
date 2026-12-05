@@ -118,38 +118,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _editOperatorName() async {
-    final controller = TextEditingController(text: _operatorName);
     final saved = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          ref.tr('operatorDialogTitle'),
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: ref.tr('operatorDialogHint'),
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ref.tr('cancel'))),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.slateBlue, foregroundColor: Colors.white),
-            child: Text(ref.tr('save')),
-          ),
-        ],
+      builder: (_) => _OperatorNameDialog(
+        initialName: _operatorName,
+        title: ref.tr('operatorDialogTitle'),
+        hint: ref.tr('operatorDialogHint'),
+        cancelLabel: ref.tr('cancel'),
+        saveLabel: ref.tr('save'),
       ),
     );
-    controller.dispose();
-    if (saved != null && saved.isNotEmpty) {
-      await ref.read(repositoryProvider).setSetting('operator_name', saved);
-      if (mounted) setState(() => _operatorName = saved);
+    if (saved != null && saved.isNotEmpty && mounted) {
+      setState(() => _operatorName = saved);
+      try {
+        await ref.read(repositoryProvider).setSetting('operator_name', saved);
+      } catch (e, st) {
+        developer.log('Gagal menyimpan nama operator: $e', name: 'SettingsScreen', stackTrace: st);
+      }
     }
   }
 
@@ -628,6 +613,71 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _OperatorNameDialog extends StatefulWidget {
+  final String initialName;
+  final String title;
+  final String hint;
+  final String cancelLabel;
+  final String saveLabel;
+
+  const _OperatorNameDialog({
+    required this.initialName,
+    required this.title,
+    required this.hint,
+    required this.cancelLabel,
+    required this.saveLabel,
+  });
+
+  @override
+  State<_OperatorNameDialog> createState() => _OperatorNameDialogState();
+}
+
+class _OperatorNameDialogState extends State<_OperatorNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        widget.title,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (val) => Navigator.pop(context, val.trim()),
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(widget.cancelLabel)),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.slateBlue, foregroundColor: Colors.white),
+          child: Text(widget.saveLabel),
+        ),
+      ],
     );
   }
 }

@@ -6,13 +6,13 @@ import '../../core/constants/app_constants.dart';
 import '../../core/localization/app_strings.dart';
 import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
-import '../../data/models/defect_type_model.dart';
 import '../../data/models/inspection_joint_model.dart';
 import '../../data/models/inspection_model.dart';
 import '../../features/shared/widgets/soldy_avatar_animated.dart';
 import '../../features/shared/widgets/soldy_coach_banner.dart';
 import '../../services/export/export_service.dart';
 import '../providers/inspection_providers.dart';
+import '../widgets/inspection_shared_widgets.dart';
 import '../widgets/status_chip.dart';
 import 'camera_scan_screen.dart';
 
@@ -29,15 +29,6 @@ class InspectionDetailScreen extends ConsumerStatefulWidget {
 class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen> {
   InspectionModel? _item;
   bool _loading = true;
-
-  static const List<DefectTypeModel> _fallbackDefectTypes = [
-    DefectTypeModel(id: 1, defectCode: 'PASS_NORMAL', defectName: 'Normal Solder Joint', description: 'Ideal concave meniscus', category: 'CONFORMANCE', qualityStatus: 'PASS'),
-    DefectTypeModel(id: 2, defectCode: 'D1_BRIDGE', defectName: 'Solder Bridging', description: 'Short circuit across pads', category: 'VOLUME', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 3, defectCode: 'D2_COLD', defectName: 'Cold / Disturbed Solder', description: 'Dull or fractured surface', category: 'THERMAL', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 4, defectCode: 'D3_INSUFFICIENT', defectName: 'Insufficient Wetting / Solder', description: 'Starved solder wetting', category: 'WETTING', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 5, defectCode: 'D4_EXCESS', defectName: 'Excess Solder', description: 'Excessive bulbous tin', category: 'VOLUME', qualityStatus: 'FAIL'),
-    DefectTypeModel(id: 6, defectCode: 'D5_PINHOLE', defectName: 'Pin Holes / Blow Holes', description: 'Microscopic gas void', category: 'THERMAL', qualityStatus: 'FAIL'),
-  ];
 
   @override
   void initState() {
@@ -61,59 +52,14 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
     final locale = ref.read(localeProvider);
     final isId = locale == 'id';
     final joint = insp.joints[jointIdx];
-    final defectTypes = ref.read(defectTypesProvider).value ?? _fallbackDefectTypes;
+    final defectTypes = ref.read(defectTypesProvider).value ?? defaultFallbackDefectTypes;
 
-    final selected = await showModalBottomSheet<DefectTypeModel>(
+    final selected = await showJointOverrideSheet(
       context: context,
-      backgroundColor: Colors.white,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) {
-        final currentLabel = joint.defectType?.defectCode != null
-            ? AppStrings.defectName(joint.defectType!.defectCode, locale, fallback: joint.defectType!.defectName)
-            : joint.result;
-        return SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isId
-                      ? 'Koreksi Manual • Titik #${joint.jointIndex}'
-                      : 'Manual Override • Joint #${joint.jointIndex}',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  isId
-                      ? 'Status saat ini: $currentLabel (${(joint.confidence * 100).toStringAsFixed(0)}%)'
-                      : 'Current status: $currentLabel (${(joint.confidence * 100).toStringAsFixed(0)}%)',
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 12),
-                ...defectTypes.map((dt) {
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      dt.isPass ? Icons.check_circle_outline_rounded : Icons.warning_amber_rounded,
-                      color: dt.isPass ? AppTheme.passGreen : AppTheme.failRed,
-                    ),
-                    title: Text(
-                      AppStrings.defectName(dt.defectCode, locale, fallback: dt.defectName),
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text(dt.defectCode, style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                    onTap: () => Navigator.pop(ctx, dt),
-                  );
-                }),
-              ],
-            ),
-          ),
-        );
-      },
+      joint: joint,
+      defectTypes: defectTypes,
+      locale: locale,
+      useCurrentStatusPrefix: true,
     );
 
     if (selected == null || !mounted) return;
@@ -153,23 +99,34 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
       joints: updatedJoints,
     );
 
-    await ref.read(repositoryProvider).updateInspectionReview(updated);
-    ref.invalidate(statisticsProvider);
-    ref.invalidate(inspectionsListProvider);
-    ref.invalidate(yieldTrendProvider);
+    try {
+      await ref.read(repositoryProvider).updateInspectionReview(updated);
+      ref.invalidate(statisticsProvider);
+      ref.invalidate(inspectionsListProvider);
+      ref.invalidate(yieldTrendProvider);
 
-    if (mounted) {
-      setState(() => _item = updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isId
-                ? 'Titik #${joint.jointIndex} diperbarui ke ${selected.defectCode}.'
-                : 'Joint #${joint.jointIndex} updated to ${selected.defectCode}.',
+      if (mounted) {
+        setState(() => _item = updated);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isId
+                  ? 'Titik #${joint.jointIndex} diperbarui ke ${selected.defectCode}.'
+                  : 'Joint #${joint.jointIndex} updated to ${selected.defectCode}.',
+            ),
+            backgroundColor: AppTheme.slateBlue,
           ),
-          backgroundColor: AppTheme.slateBlue,
-        ),
-      );
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${ref.tr('saveFailSnack')}: $e'),
+            backgroundColor: AppTheme.failRed,
+          ),
+        );
+      }
     }
   }
 
@@ -216,19 +173,30 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
             icon: const Icon(Icons.picture_as_pdf_outlined, color: AppTheme.slateBlue),
             tooltip: ref.tr('exportPdfTooltip'),
             onPressed: () async {
-              final path = await ExportService.exportInspectionToPdf(item, locale: locale);
-              final shared = await ExportService.shareExportFile(
-                path,
-                mimeType: 'application/pdf',
-                title: ref.tr('sharePdfTitle'),
-              );
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(shared ? ref.tr('openingPdfShare') : '${ref.tr('pdfCreated')}: $path'),
-                    backgroundColor: AppTheme.slateBlue,
-                  ),
+              try {
+                final path = await ExportService.exportInspectionToPdf(item, locale: locale);
+                final shared = await ExportService.shareExportFile(
+                  path,
+                  mimeType: 'application/pdf',
+                  title: ref.tr('sharePdfTitle'),
                 );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(shared ? ref.tr('openingPdfShare') : '${ref.tr('pdfCreated')}: $path'),
+                      backgroundColor: AppTheme.slateBlue,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('${ref.tr('exportFailed')}: $e'),
+                      backgroundColor: AppTheme.failRed,
+                    ),
+                  );
+                }
               }
             },
           ),
@@ -245,8 +213,12 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
               child: Container(
                 padding: const EdgeInsets.all(16),
                 decoration: AppTheme.cardDecoration(
-                  backgroundColor: item.isPass ? AppTheme.softSky : AppTheme.reworkBadgeBg,
-                  borderColor: item.isPass ? AppTheme.softSkyBorder : AppTheme.reworkBadgeBorder,
+                  backgroundColor: item.isPass
+                      ? AppTheme.softSky
+                      : (item.isUncertain ? const Color(0xFFFFFBEB) : AppTheme.reworkBadgeBg),
+                  borderColor: item.isPass
+                      ? AppTheme.softSkyBorder
+                      : (item.isUncertain ? const Color(0xFFFDE68A) : AppTheme.reworkBadgeBorder),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -529,30 +501,10 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
   }
 
   void _openImagePreview(BuildContext context, String imagePath) {
-    showDialog<void>(
+    showInspectionImageDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(12),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.5,
-              child: Image.file(File(imagePath), fit: BoxFit.contain),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                onPressed: () => Navigator.pop(ctx),
-              ),
-            ),
-          ],
-        ),
-      ),
+      imagePath: imagePath,
+      errorText: ref.tr('imageLoadFailed'),
     );
   }
 
