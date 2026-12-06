@@ -159,7 +159,7 @@ class SolderLocalizerService {
 
         if (isBgra) {
           final int bOff = yRowOff + sx * 4;
-          if (bOff + 2 < yPlaneBytes.length) {
+          if (bOff >= 0 && bOff + 2 < yPlaneBytes.length) {
             final int b = yPlaneBytes[bOff] & 0xFF;
             final int g = yPlaneBytes[bOff + 1] & 0xFF;
             final int r = yPlaneBytes[bOff + 2] & 0xFF;
@@ -173,18 +173,18 @@ class SolderLocalizerService {
           }
         } else {
           final int yOff = yRowOff + sx;
-          final int yVal = yOff < yPlaneBytes.length ? (yPlaneBytes[yOff] & 0xFF) : 0;
+          final int yVal = (yOff >= 0 && yOff < yPlaneBytes.length) ? (yPlaneBytes[yOff] & 0xFF) : 0;
           yGrid[outIdx] = yVal;
           lumaSum += yVal;
           if (yVal > 238) brightCount++;
 
           if (hasChroma) {
             final int uvx = sx >> 1;
-            final int stride = uvBytesPerRow ?? (width >> 1);
-            final int pStride = uvPixelStride ?? 1;
+            final int stride = (uvBytesPerRow != null && uvBytesPerRow > 0) ? uvBytesPerRow : (width >> 1);
+            final int pStride = (uvPixelStride != null && uvPixelStride > 0) ? uvPixelStride : 1;
             final int uvIdx = uvy * stride + uvx * pStride;
-            final int uVal = (uvIdx < uPlaneBytes!.length ? (uPlaneBytes[uvIdx] & 0xFF) : 128) - 128;
-            final int vVal = (uvIdx < vPlaneBytes!.length ? (vPlaneBytes[uvIdx] & 0xFF) : 128) - 128;
+            final int uVal = (uvIdx >= 0 && uvIdx < uPlaneBytes!.length ? (uPlaneBytes[uvIdx] & 0xFF) : 128) - 128;
+            final int vVal = (uvIdx >= 0 && uvIdx < vPlaneBytes!.length ? (vPlaneBytes[uvIdx] & 0xFF) : 128) - 128;
             rGrid[outIdx] = (yVal + ((1436 * vVal) >> 10)).clamp(0, 255);
             gGrid[outIdx] = (yVal - ((352 * uVal + 731 * vVal) >> 10)).clamp(0, 255);
             bGrid[outIdx] = (yVal + ((1815 * uVal) >> 10)).clamp(0, 255);

@@ -77,4 +77,16 @@ class NormalizedBoundingBox {
     if (unionArea <= 0.0) return 0.0;
     return intersection / unionArea;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NormalizedBoundingBox &&
+          x == other.x &&
+          y == other.y &&
+          width == other.width &&
+          height == other.height;
+
+  @override
+  int get hashCode => Object.hash(x, y, width, height);
 }

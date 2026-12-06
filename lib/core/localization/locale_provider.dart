@@ -6,19 +6,22 @@ import 'app_strings.dart';
 class LocaleNotifier extends Notifier<String> {
   static const String _settingKey = 'app_locale';
   bool _loaded = false;
+  int _localeRevision = 0;
 
   @override
   String build() {
     if (!_loaded) {
       _loaded = true;
-      Future.microtask(_loadPersistedLocale);
+      final int initialRev = _localeRevision;
+      Future.microtask(() => _loadPersistedLocale(initialRev));
     }
     return 'en';
   }
 
-  Future<void> _loadPersistedLocale() async {
+  Future<void> _loadPersistedLocale(int expectedRevision) async {
     try {
       final saved = await ref.read(repositoryProvider).getStringSetting(_settingKey, 'en');
+      if (!ref.mounted || _localeRevision != expectedRevision) return;
       if (saved == 'en' || saved == 'id') {
         state = saved;
       }
@@ -29,6 +32,7 @@ class LocaleNotifier extends Notifier<String> {
 
   void setLocale(String code) {
     if (code == 'en' || code == 'id') {
+      _localeRevision++;
       state = code;
       ref.read(repositoryProvider).setSetting(_settingKey, code).catchError((_) {});
     }

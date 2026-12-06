@@ -65,41 +65,56 @@ class InspectionRepository {
 
       // Salin foto utama beranotasi ke dokumen permanen jika berada di staging/temp
       if (inspection.imagePath.isNotEmpty) {
-        final origMainFile = File(inspection.imagePath);
-        if (await origMainFile.exists()) {
-          final targetPath = '${permDir.path}/full_${inspection.inspectionCode}.jpg';
-          if (origMainFile.path != targetPath) {
-            await origMainFile.copy(targetPath);
-            copiedPermFiles.add(targetPath);
-            if (p.basename(p.dirname(origMainFile.path)) == 'qc_staging') {
-              stagingSourceFiles.add(origMainFile.path);
+        try {
+          final origMainFile = File(inspection.imagePath);
+          if (await origMainFile.exists()) {
+            final targetPath = '${permDir.path}/full_${inspection.inspectionCode}.jpg';
+            if (origMainFile.path != targetPath) {
+              final existedTarget = await File(targetPath).exists();
+              await origMainFile.copy(targetPath);
+              if (!existedTarget) copiedPermFiles.add(targetPath);
+              if (p.basename(p.dirname(origMainFile.path)) == 'qc_staging') {
+                stagingSourceFiles.add(origMainFile.path);
+              }
+              permanentImagePath = targetPath;
             }
-            permanentImagePath = targetPath;
           }
+        } catch (e, st) {
+          developer.log('Gagal menyalin foto utama ke penyimpanan permanen: $e',
+              name: 'InspectionRepository', stackTrace: st);
         }
       }
 
-      // Salin thumbnail crop tiap titik solder
+      // Salin thumbnail crop tiap titik solder (tanpa menjatuhkan titik berikutnya bila satu file gagal)
       for (final joint in inspection.joints) {
         String? permCropPath = joint.cropImagePath;
         if (joint.cropImagePath != null && joint.cropImagePath!.isNotEmpty) {
-          final origCropFile = File(joint.cropImagePath!);
-          if (await origCropFile.exists()) {
-            final targetCrop = '${permDir.path}/crop_${inspection.inspectionCode}_j${joint.jointIndex}.jpg';
-            if (origCropFile.path != targetCrop) {
-              await origCropFile.copy(targetCrop);
-              copiedPermFiles.add(targetCrop);
-              if (p.basename(p.dirname(origCropFile.path)) == 'qc_staging') {
-                stagingSourceFiles.add(origCropFile.path);
+          try {
+            final origCropFile = File(joint.cropImagePath!);
+            if (await origCropFile.exists()) {
+              final targetCrop = '${permDir.path}/crop_${inspection.inspectionCode}_j${joint.jointIndex}.jpg';
+              if (origCropFile.path != targetCrop) {
+                final existedCrop = await File(targetCrop).exists();
+                await origCropFile.copy(targetCrop);
+                if (!existedCrop) copiedPermFiles.add(targetCrop);
+                if (p.basename(p.dirname(origCropFile.path)) == 'qc_staging') {
+                  stagingSourceFiles.add(origCropFile.path);
+                }
+                permCropPath = targetCrop;
               }
-              permCropPath = targetCrop;
             }
+          } catch (e, st) {
+            developer.log('Gagal menyalin crop titik #${joint.jointIndex}: $e',
+                name: 'InspectionRepository', stackTrace: st);
           }
         }
         permanentJoints.add(joint.copyWith(cropImagePath: permCropPath));
       }
     } catch (e, st) {
-      developer.log('Gagal menyalin citra ke penyimpanan permanen: $e', name: 'InspectionRepository', stackTrace: st);
+      developer.log('Gagal mengakses penyimpanan permanen: $e', name: 'InspectionRepository', stackTrace: st);
+      if (permanentJoints.length < inspection.joints.length) {
+        permanentJoints.addAll(inspection.joints.sublist(permanentJoints.length));
+      }
     }
 
     final inspectionToSave = inspection.copyWith(
@@ -272,33 +287,38 @@ class InspectionRepository {
       return records.map((row) => InspectionModel.fromMap(row, joints: const [])).toList();
     }
 
-    // Resolusi N+1: Single Batch Query untuk seluruh joints dalam satu roundtrip
+    // Resolusi N+1: Batch query dibatasi per 500 ID agar aman dari SQLITE_MAX_VARIABLE_NUMBER (999)
     final inspectionIds = records.map((r) => r['id'] as int).toList();
-    final placeholders = List.filled(inspectionIds.length, '?').join(',');
-    final rawJoints = await db.rawQuery('''
-      SELECT j.*, d.defect_code, d.defect_name, d.description, d.category, d.quality_status
-      FROM inspection_joints j
-      LEFT JOIN defect_types d ON j.defect_type_id = d.id
-      WHERE j.inspection_id IN ($placeholders)
-      ORDER BY j.joint_index ASC
-    ''', inspectionIds);
-
     final Map<int, List<InspectionJointModel>> jointsMap = {};
-    for (final row in rawJoints) {
-      final inspId = row['inspection_id'] as int;
-      DefectTypeModel? defect;
-      if (row['defect_type_id'] != null && row['defect_code'] != null) {
-        defect = DefectTypeModel(
-          id: row['defect_type_id'] as int,
-          defectCode: row['defect_code'] as String,
-          defectName: row['defect_name'] as String,
-          description: row['description'] as String,
-          category: row['category'] as String,
-          qualityStatus: row['quality_status'] as String,
-        );
+    const int chunkSize = 500;
+    for (int offset = 0; offset < inspectionIds.length; offset += chunkSize) {
+      final end = (offset + chunkSize < inspectionIds.length) ? offset + chunkSize : inspectionIds.length;
+      final batchIds = inspectionIds.sublist(offset, end);
+      final placeholders = List.filled(batchIds.length, '?').join(',');
+      final rawJoints = await db.rawQuery('''
+        SELECT j.*, d.defect_code, d.defect_name, d.description, d.category, d.quality_status
+        FROM inspection_joints j
+        LEFT JOIN defect_types d ON j.defect_type_id = d.id
+        WHERE j.inspection_id IN ($placeholders)
+        ORDER BY j.joint_index ASC
+      ''', batchIds);
+
+      for (final row in rawJoints) {
+        final inspId = row['inspection_id'] as int;
+        DefectTypeModel? defect;
+        if (row['defect_type_id'] != null && row['defect_code'] != null) {
+          defect = DefectTypeModel(
+            id: row['defect_type_id'] as int,
+            defectCode: row['defect_code'] as String,
+            defectName: row['defect_name'] as String,
+            description: row['description'] as String,
+            category: row['category'] as String,
+            qualityStatus: row['quality_status'] as String,
+          );
+        }
+        final joint = InspectionJointModel.fromMap(row, defectType: defect);
+        jointsMap.putIfAbsent(inspId, () => []).add(joint);
       }
-      final joint = InspectionJointModel.fromMap(row, defectType: defect);
-      jointsMap.putIfAbsent(inspId, () => []).add(joint);
     }
 
     final List<InspectionModel> results = [];
@@ -511,6 +531,7 @@ class InspectionRepository {
 
   /// Tren tingkat lolos (%) per hari untuk [days] hari tercatat terakhir (urut lama -> baru)
   Future<List<double>> getDailyYieldTrend({int days = 7}) async {
+    if (days <= 0) return [];
     final db = await _dbProvider.database;
     final rows = await db.rawQuery('''
       SELECT substr(inspected_at, 1, 10) AS day,
@@ -518,11 +539,11 @@ class InspectionRepository {
              SUM(total_joints) AS joint_total
       FROM inspections
       GROUP BY day
+      HAVING SUM(total_joints) > 0
       ORDER BY day DESC
       LIMIT ?
     ''', [days]);
     return rows.reversed
-        .where((r) => ((r['joint_total'] as num?) ?? 0) > 0)
         .map((r) => ((r['pass_total'] as num).toDouble() / (r['joint_total'] as num).toDouble()) * 100.0)
         .toList();
   }

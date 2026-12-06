@@ -63,6 +63,17 @@ final inspectionsListProvider = FutureProvider<List<InspectionModel>>((ref) asyn
   );
 });
 
+/// Provider Sesi Terbaru tanpa filter History agar Dashboard tetap sinkron saat tab History difilter.
+final recentInspectionsProvider = FutureProvider<List<InspectionModel>>((ref) async {
+  final repo = ref.watch(repositoryProvider);
+  return await repo.getInspections(
+    resultFilter: 'ALL',
+    searchQuery: '',
+    limit: 50,
+    loadJoints: false,
+  );
+});
+
 /// Tren tingkat lolos harian (sparkline dashboard)
 final yieldTrendProvider = FutureProvider<List<double>>((ref) async {
   final repo = ref.watch(repositoryProvider);

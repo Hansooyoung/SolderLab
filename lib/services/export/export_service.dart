@@ -19,6 +19,7 @@ class ExportService {
       final first = text[0];
       final trimmed = text.trimLeft();
       final trimmedFirst = trimmed.isNotEmpty ? trimmed[0] : '';
+      final parsedMinus = trimmedFirst == '-' ? double.tryParse(trimmed) : null;
       final isFormulaPrefix = first == '\t' ||
           first == '\r' ||
           first == '\n' ||
@@ -27,7 +28,7 @@ class ExportService {
           trimmedFirst == '@' ||
           trimmedFirst == '\t' ||
           trimmedFirst == '\r' ||
-          (trimmedFirst == '-' && trimmed.length > 1 && double.tryParse(trimmed) == null);
+          (trimmedFirst == '-' && trimmed.length > 1 && (parsedMinus == null || !parsedMinus.isFinite));
       if (isFormulaPrefix) {
         text = "'$text";
       }
