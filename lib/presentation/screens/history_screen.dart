@@ -22,6 +22,7 @@ class HistoryScreen extends ConsumerStatefulWidget {
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   late String _searchQuery;
   late final TextEditingController _searchController;
+  final Set<int> _dismissedIds = {};
   bool _isExportingCsv = false;
 
   @override
@@ -237,7 +238,9 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             Expanded(
               child: historyAsync.when(
                 data: (inspections) {
-                  var filtered = inspections;
+                  var filtered = inspections
+                      .where((item) => item.id == null || !_dismissedIds.contains(item.id))
+                      .toList();
                   if (_searchQuery.isNotEmpty) {
                     filtered = filtered.where((item) {
                       final matchCode = item.inspectionCode.toLowerCase().contains(_searchQuery);
@@ -325,9 +328,28 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             );
                           },
                           onDismissed: (_) async {
-                            if (item.id != null) {
-                              await ref.read(repositoryProvider).deleteInspection(item.id!);
+                            final dismissedId = item.id;
+                            if (dismissedId == null) return;
+                            setState(() => _dismissedIds.add(dismissedId));
+                            try {
+                              await ref.read(repositoryProvider).deleteInspection(dismissedId);
+                            } catch (e) {
+                              if (mounted) {
+                                setState(() => _dismissedIds.remove(dismissedId));
+                              }
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isId ? 'Gagal menghapus log: $e' : 'Failed to delete record: $e',
+                                    ),
+                                    backgroundColor: AppTheme.failRed,
+                                  ),
+                                );
+                              }
+                            } finally {
                               ref.invalidate(statisticsProvider);
+                              ref.invalidate(recentInspectionsProvider);
                               ref.invalidate(inspectionsListProvider);
                               ref.invalidate(yieldTrendProvider);
                             }

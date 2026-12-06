@@ -37,12 +37,21 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
   }
 
   Future<void> _loadInspection() async {
-    final data = await ref.read(repositoryProvider).getInspectionById(widget.inspectionId);
-    if (mounted) {
-      setState(() {
-        _item = data;
-        _loading = false;
-      });
+    try {
+      final data = await ref.read(repositoryProvider).getInspectionById(widget.inspectionId);
+      if (mounted) {
+        setState(() {
+          _item = data;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _item = null;
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -102,6 +111,7 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
     try {
       await ref.read(repositoryProvider).updateInspectionReview(updated);
       ref.invalidate(statisticsProvider);
+      ref.invalidate(recentInspectionsProvider);
       ref.invalidate(inspectionsListProvider);
       ref.invalidate(yieldTrendProvider);
 
@@ -293,7 +303,13 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        Image.file(File(item.imagePath), fit: BoxFit.cover),
+                        Image.file(
+                          File(item.imagePath),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const Center(
+                            child: Icon(Icons.broken_image_outlined, color: AppTheme.textMuted, size: 36),
+                          ),
+                        ),
                         Positioned(
                           right: 10,
                           bottom: 10,
@@ -399,7 +415,18 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
                           if (joint.cropImagePath != null && File(joint.cropImagePath!).existsSync())
                             ClipRRect(
                               borderRadius: BorderRadius.circular(8),
-                              child: Image.file(File(joint.cropImagePath!), width: 44, height: 44, fit: BoxFit.cover),
+                              child: Image.file(
+                                File(joint.cropImagePath!),
+                                width: 44,
+                                height: 44,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: 44,
+                                  height: 44,
+                                  color: AppTheme.softSky,
+                                  child: const Icon(Icons.broken_image_outlined, color: AppTheme.textMuted, size: 20),
+                                ),
+                              ),
                             )
                           else
                             Container(

@@ -73,7 +73,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final dir = await getApplicationDocumentsDirectory();
       final stagingDir = Directory('${dir.path}/qc_staging');
       if (await stagingDir.exists()) {
-        await for (final entity in stagingDir.list(followLinks: false)) {
+        await for (final entity in stagingDir.list(recursive: true, followLinks: false)) {
           if (entity is File) {
             await entity.delete();
             clearedCount++;
@@ -103,18 +103,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _loadSettings() async {
-    final repo = ref.read(repositoryProvider);
-    final conf = await repo.getDoubleSetting('confidence_threshold', AppConstants.defaultConfidenceThreshold);
-    final blur = await repo.getDoubleSetting('blur_threshold', AppConstants.defaultBlurThreshold);
-    final opName = await repo.getStringSetting('operator_name', 'QC Technician');
-    final permGranted = await repo.isPermissionGranted();
-    if (!mounted) return;
-    setState(() {
-      _confidenceThreshold = conf.clamp(0.20, 0.95);
-      _blurThreshold = blur.clamp(10.0, 50.0);
-      _operatorName = opName;
-      _cameraPermGranted = permGranted;
-    });
+    try {
+      final repo = ref.read(repositoryProvider);
+      final conf = await repo.getDoubleSetting('confidence_threshold', AppConstants.defaultConfidenceThreshold);
+      final blur = await repo.getDoubleSetting('blur_threshold', AppConstants.defaultBlurThreshold);
+      final opName = await repo.getStringSetting('operator_name', 'QC Technician');
+      final permGranted = await repo.isPermissionGranted();
+      if (!mounted) return;
+      setState(() {
+        _confidenceThreshold = conf.clamp(0.20, 0.95);
+        _blurThreshold = blur.clamp(10.0, 50.0);
+        _operatorName = opName;
+        _cameraPermGranted = permGranted;
+      });
+    } catch (e, st) {
+      developer.log('Gagal memuat pengaturan lokal: $e', name: 'SettingsScreen', stackTrace: st);
+    }
   }
 
   Future<void> _editOperatorName() async {
@@ -325,7 +329,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             max: 0.95,
                             divisions: 15,
                             onChanged: (val) => setState(() => _confidenceThreshold = val),
-                            onChangeEnd: (val) => ref.read(repositoryProvider).setSetting('confidence_threshold', val.toStringAsFixed(2)),
+                            onChangeEnd: (val) => ref
+                                .read(repositoryProvider)
+                                .setSetting('confidence_threshold', val.toStringAsFixed(2))
+                                .catchError((_) {}),
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -359,7 +366,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             max: 50.0,
                             divisions: 8,
                             onChanged: (val) => setState(() => _blurThreshold = val),
-                            onChangeEnd: (val) => ref.read(repositoryProvider).setSetting('blur_threshold', val.toStringAsFixed(1)),
+                            onChangeEnd: (val) => ref
+                                .read(repositoryProvider)
+                                .setSetting('blur_threshold', val.toStringAsFixed(1))
+                                .catchError((_) {}),
                           ),
                         ),
                       ],

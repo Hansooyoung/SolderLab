@@ -179,6 +179,15 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       pendingCtrl = ctrl;
 
       await ctrl.initialize();
+      final lifecycleState = WidgetsBinding.instance.lifecycleState;
+      final isBackgrounded = lifecycleState == AppLifecycleState.inactive ||
+          lifecycleState == AppLifecycleState.paused ||
+          lifecycleState == AppLifecycleState.detached;
+      if (!mounted || isBackgrounded) {
+        await ctrl.dispose();
+        pendingCtrl = null;
+        return;
+      }
       _cameraController = ctrl;
       pendingCtrl = null;
 
@@ -327,7 +336,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     try {
       _isFlashOn = !_isFlashOn;
       await _cameraController!.setFlashMode(_isFlashOn ? FlashMode.torch : FlashMode.off);
-      setState(() {});
+      if (mounted) setState(() {});
     } catch (e, st) {
       developer.log('Ubah mode flash gagal: $e', name: 'CameraScanScreen', stackTrace: st);
     }
@@ -338,9 +347,11 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     try {
       final target = zoom.clamp(1.0, _maxZoomLevel);
       await _cameraController!.setZoomLevel(target);
-      setState(() {
-        _currentZoomLevel = target;
-      });
+      if (mounted) {
+        setState(() {
+          _currentZoomLevel = target;
+        });
+      }
     } catch (e, st) {
       developer.log('Ubah zoom kamera gagal: $e', name: 'CameraScanScreen', stackTrace: st);
     }
@@ -448,6 +459,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         return;
       }
 
+      if (!mounted) return;
       setState(() {
         _detectedJointsCount = targetBoxes.length;
         _lightStatus = 'OPTIMAL';

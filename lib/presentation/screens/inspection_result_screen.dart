@@ -74,7 +74,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
   }
 
   Future<void> _saveToDatabase() async {
-    if (_currentInspection == null || _isSaved) return;
+    if (_currentInspection == null || _isSaved || _isSaving) return;
 
     setState(() {
       _isSaving = true;
@@ -88,6 +88,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
       _currentInspection = persisted ?? _currentInspection!.copyWith(id: id);
 
       ref.invalidate(statisticsProvider);
+      ref.invalidate(recentInspectionsProvider);
       ref.invalidate(inspectionsListProvider);
       ref.invalidate(yieldTrendProvider);
 
@@ -121,7 +122,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
 
   Future<void> _overrideJointStatus(int jointListIndex) async {
     final insp = _currentInspection;
-    if (insp == null) return;
+    if (insp == null || _isSaving) return;
     final locale = ref.read(localeProvider);
     final joint = insp.joints[jointListIndex];
     final defectTypes = ref.read(defectTypesProvider).value ?? defaultFallbackDefectTypes;
@@ -180,6 +181,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
       try {
         await ref.read(repositoryProvider).updateInspectionReview(updatedInspection);
         ref.invalidate(statisticsProvider);
+        ref.invalidate(recentInspectionsProvider);
         ref.invalidate(inspectionsListProvider);
         ref.invalidate(yieldTrendProvider);
       } catch (e) {
@@ -523,6 +525,9 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
                               Image.file(
                                 File(insp.imagePath),
                                 fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Center(
+                                  child: Icon(Icons.broken_image_outlined, color: AppTheme.textMuted, size: 36),
+                                ),
                               ),
                               Positioned(
                                 right: 10,

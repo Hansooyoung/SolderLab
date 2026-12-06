@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/bounding_box.dart';
@@ -21,14 +23,33 @@ class BoundingBoxOverlay extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final canvasSize = Size(constraints.maxWidth, constraints.maxHeight);
-
-        return CustomPaint(
+        final paint = CustomPaint(
           size: canvasSize,
           painter: _BoundingBoxPainter(
-            boxes: boxes,
+            boxes: List<NormalizedBoundingBox>.unmodifiable(boxes),
             inspectedJoints: inspectedJoints,
             canvasSize: canvasSize,
           ),
+        );
+
+        final handler = onBoxTapped;
+        if (handler == null) return paint;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTapUp: (details) {
+            if (canvasSize.width <= 0 || canvasSize.height <= 0) return;
+            final nx = (details.localPosition.dx / canvasSize.width).clamp(0.0, 1.0);
+            final ny = (details.localPosition.dy / canvasSize.height).clamp(0.0, 1.0);
+            for (int i = 0; i < boxes.length; i++) {
+              final b = boxes[i];
+              if (nx >= b.x && nx <= b.x + b.width && ny >= b.y && ny <= b.y + b.height) {
+                handler(i);
+                return;
+              }
+            }
+          },
+          child: paint,
         );
       },
     );
@@ -77,7 +98,7 @@ class _BoundingBoxPainter extends CustomPainter {
 
       canvas.drawRect(rect, paint);
 
-      // Draw label background
+      // Draw label background clamped inside canvas edges
       final isWhite = boxColor == Colors.white || (boxColor.r >= 0.95 && boxColor.g >= 0.95 && boxColor.b >= 0.95);
       final textSpan = TextSpan(
         text: label,
@@ -93,21 +114,25 @@ class _BoundingBoxPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
 
-      final bgRect = Rect.fromLTWH(
-        rect.left,
-        rect.top - 15,
-        textPainter.width + 6,
-        14,
-      );
+      final double badgeWidth = textPainter.width + 6;
+      const double badgeHeight = 14.0;
+      final double maxLeft = math.max(0.0, size.width - badgeWidth);
+      final double labelLeft = rect.left.clamp(0.0, maxLeft);
+      final double labelTop = (rect.top >= badgeHeight + 2)
+          ? rect.top - (badgeHeight + 1)
+          : math.min(math.max(0.0, size.height - badgeHeight), rect.bottom + 2);
 
+      final bgRect = Rect.fromLTWH(labelLeft, labelTop, badgeWidth, badgeHeight);
       final bgPaint = Paint()..color = boxColor;
       canvas.drawRect(bgRect, bgPaint);
-      textPainter.paint(canvas, Offset(rect.left + 3, rect.top - 14));
+      textPainter.paint(canvas, Offset(labelLeft + 3, labelTop + 1));
     }
   }
 
   @override
   bool shouldRepaint(covariant _BoundingBoxPainter oldDelegate) {
-    return true;
+    return !listEquals(oldDelegate.boxes, boxes) ||
+        oldDelegate.inspectedJoints != inspectedJoints ||
+        oldDelegate.canvasSize != canvasSize;
   }
 }

@@ -1,5 +1,7 @@
 import 'dart:developer' as developer;
 import 'dart:io';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/animations/anim_kit.dart';
@@ -240,6 +242,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
   }
 
   Future<void> _runAIEvaluation() async {
+    if (_isProcessingAI) return;
     final locale = ref.read(localeProvider);
     final isId = locale == 'id';
 
@@ -439,7 +442,10 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
                         ),
                       if (_imageSize != null)
                         CustomPaint(
-                          painter: _ReviewJointPainter(boxes: _boxes, fittedRect: fittedRect),
+                          painter: _ReviewJointPainter(
+                            boxes: List<NormalizedBoundingBox>.unmodifiable(_boxes),
+                            fittedRect: fittedRect,
+                          ),
                         ),
                       if (_isProcessingAI)
                         Positioned.fill(
@@ -581,21 +587,23 @@ class _ReviewJointPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
 
-      final badgeRect = Rect.fromLTWH(
-        rect.left,
-        rect.top - 14,
-        textPainter.width + 6,
-        13,
-      );
+      final double badgeWidth = textPainter.width + 6;
+      const double badgeHeight = 13.0;
+      final double maxLeft = math.max(fittedRect.left, fittedRect.right - badgeWidth);
+      final double badgeLeft = rect.left.clamp(fittedRect.left, maxLeft);
+      final double badgeTop = (rect.top - (badgeHeight + 1) >= fittedRect.top)
+          ? rect.top - (badgeHeight + 1)
+          : math.min(math.max(fittedRect.top, fittedRect.bottom - badgeHeight), rect.bottom + 2);
 
+      final badgeRect = Rect.fromLTWH(badgeLeft, badgeTop, badgeWidth, badgeHeight);
       final bgPaint = Paint()..color = const Color(0xFF38BDF8);
       canvas.drawRect(badgeRect, bgPaint);
-      textPainter.paint(canvas, Offset(rect.left + 3, rect.top - 13));
+      textPainter.paint(canvas, Offset(badgeLeft + 3, badgeTop + 1));
     }
   }
 
   @override
   bool shouldRepaint(covariant _ReviewJointPainter oldDelegate) {
-    return oldDelegate.boxes != boxes || oldDelegate.fittedRect != fittedRect;
+    return !listEquals(oldDelegate.boxes, boxes) || oldDelegate.fittedRect != fittedRect;
   }
 }

@@ -22,7 +22,7 @@ class DashboardScreen extends ConsumerWidget {
     final isId = locale == 'id';
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final statsAsync = ref.watch(statisticsProvider);
-    final historyAsync = ref.watch(inspectionsListProvider);
+    final historyAsync = ref.watch(recentInspectionsProvider);
     final yieldTrendAsync = ref.watch(yieldTrendProvider);
 
     return Scaffold(
@@ -32,11 +32,12 @@ class DashboardScreen extends ConsumerWidget {
         backgroundColor: Colors.white,
         onRefresh: () async {
           ref.invalidate(statisticsProvider);
+          ref.invalidate(recentInspectionsProvider);
           ref.invalidate(inspectionsListProvider);
           ref.invalidate(yieldTrendProvider);
           await Future.wait([
             ref.read(statisticsProvider.future),
-            ref.read(inspectionsListProvider.future),
+            ref.read(recentInspectionsProvider.future),
             ref.read(yieldTrendProvider.future),
           ]);
         },

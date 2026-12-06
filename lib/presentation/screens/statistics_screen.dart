@@ -315,7 +315,9 @@ class StatisticsScreen extends ConsumerWidget {
                             const SizedBox(height: 6),
                             CountUpText(
                               value: totalDefects.toDouble(),
-                              suffix: ref.tr('jointSuffix'),
+                              suffix: isId
+                                  ? ' Kaki'
+                                  : (totalDefects == 1 ? ' Joint' : ' Joints'),
                               style: const TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w900,

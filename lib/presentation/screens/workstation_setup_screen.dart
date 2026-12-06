@@ -23,6 +23,7 @@ class _WorkstationSetupScreenState extends ConsumerState<WorkstationSetupScreen>
   bool _lightingReady = true;
   bool _lensClean = true;
   bool _pcbStable = true;
+  bool _isStarting = false;
   String _selectedBoardCode = AppConstants.boardGeneralPcb;
 
   static const List<String> _boardCodes = [
@@ -34,28 +35,34 @@ class _WorkstationSetupScreenState extends ConsumerState<WorkstationSetupScreen>
   ];
 
   Future<void> _startInspection() async {
-    bool granted = true;
+    if (_isStarting) return;
+    _isStarting = true;
     try {
-      granted = await ref.read(repositoryProvider).isPermissionGranted();
-    } catch (_) {
-      granted = true;
-    }
+      bool granted = true;
+      try {
+        granted = await ref.read(repositoryProvider).isPermissionGranted();
+      } catch (_) {
+        granted = true;
+      }
 
-    if (!granted && mounted) {
-      final ok = await Navigator.push<bool>(
+      if (!granted && mounted) {
+        final ok = await Navigator.push<bool>(
+          context,
+          SolderPageRoute(builder: (_) => const PermissionScreen(returnResultOnGrant: true)),
+        );
+        if (ok != true || !mounted) return;
+      }
+
+      if (!mounted) return;
+      await Navigator.push(
         context,
-        SolderPageRoute(builder: (_) => const PermissionScreen(returnResultOnGrant: true)),
+        SolderPageRoute(
+          builder: (_) => CameraScanScreen(boardType: _selectedBoardCode),
+        ),
       );
-      if (ok != true || !mounted) return;
+    } finally {
+      _isStarting = false;
     }
-
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      SolderPageRoute(
-        builder: (_) => CameraScanScreen(boardType: _selectedBoardCode),
-      ),
-    );
   }
 
   @override
