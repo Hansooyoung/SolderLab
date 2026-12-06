@@ -30,9 +30,13 @@ void main() {
 
   tearDownAll(() async {
     await AppDatabase.instance.close();
-    if (tempDocDir.existsSync()) {
-      tempDocDir.deleteSync(recursive: true);
-    }
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+    try {
+      if (tempDocDir.existsSync()) {
+        tempDocDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
   });
 
   test(
@@ -52,16 +56,22 @@ void main() {
           'id': 'PCB-VAL-01 (Zhouyongbing Normal THT Board)',
           'path': 'test/fixtures/clean_tht_board_normal.jpg',
           'syntheticBlur': false,
+          'expectQualityPass': true,
+          'expectDefectCount': false,
         },
         {
           'id': 'PCB-VAL-02 (Zhouyongbing Multi-Defect Board)',
           'path': 'test/fixtures/clean_tht_board_defect.jpg',
           'syntheticBlur': false,
+          'expectQualityPass': true,
+          'expectDefectCount': true,
         },
         {
           'id': 'OPTICAL-BLUR-SYNTH (Synthetic Optical Blur Gate Test)',
           'path': 'test/fixtures/clean_tht_board_normal.jpg',
           'syntheticBlur': true,
+          'expectQualityPass': false,
+          'expectDefectCount': false,
         },
       ];
 
@@ -72,6 +82,8 @@ void main() {
         final name = testCase['id'] as String;
         final filePath = testCase['path'] as String;
         final isSyntheticBlur = testCase['syntheticBlur'] as bool;
+        final expectQualityPass = testCase['expectQualityPass'] as bool;
+        final expectDefectCount = testCase['expectDefectCount'] as bool;
         final file = File(filePath);
         expect(file.existsSync(), isTrue, reason: 'Berkas foto $filePath harus ada');
 
@@ -91,6 +103,7 @@ void main() {
           'Quality=${quality.status} (${quality.blurScore.toStringAsFixed(1)}) | '
           'CV Boxes=${detectedBoxes.length}',
         );
+        expect(quality.isAcceptable, equals(expectQualityPass), reason: 'Quality gate expectation mismatch for $name');
 
         final inferenceResult = await aiService.processMultiJointInspection(
           rawImageBytes: rawBytes,
@@ -98,8 +111,9 @@ void main() {
           boardType: AppConstants.boardGeneralPcb,
         );
 
-        if (!quality.isAcceptable) {
+        if (!expectQualityPass) {
           expect(inferenceResult.isQualityPass, isFalse);
+          expect(inferenceResult.qualityStatusCode, equals('BLURRY'));
           grandTotalScans++;
           continue;
         }
@@ -108,6 +122,9 @@ void main() {
         expect(inferenceResult.inspection, isNotNull);
         final inspection = inferenceResult.inspection!;
         expect(inspection.totalJoints, greaterThan(0));
+        if (expectDefectCount) {
+          expect(inspection.failCount, greaterThan(0), reason: 'Multi-defect fixture should flag failing joints');
+        }
 
         final savedId = await repository.saveInspection(inspection);
         expect(savedId, greaterThan(0));

@@ -184,6 +184,8 @@ void main() {
   tearDownAll(() async {
     PaintingBinding.instance.imageCache.clear();
     await AppDatabase.instance.close();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     try {
       if (tempPreviewDir.existsSync()) {
         tempPreviewDir.deleteSync(recursive: true);
@@ -208,7 +210,6 @@ void main() {
       required WidgetTester tester,
       required Widget widget,
       required String filename,
-      List<ImageProvider> extraImages = const [],
       Size size = const Size(390, 844),
       double pixelRatio = 2.0,
     }) async {
@@ -219,61 +220,64 @@ void main() {
       tester.view.physicalSize = Size(size.width * pixelRatio, size.height * pixelRatio);
       tester.view.devicePixelRatio = pixelRatio;
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.solderLabTheme,
-            home: RepaintBoundary(
-              key: key,
-              child: SizedBox(
-                width: size.width,
-                height: size.height,
-                child: widget,
+      try {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.solderLabTheme,
+              home: RepaintBoundary(
+                key: key,
+                child: SizedBox(
+                  width: size.width,
+                  height: size.height,
+                  child: widget,
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      await tester.pump();
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-      });
-      await tester.pump();
-
-      for (int i = 0; i < 30; i++) {
-        if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+        await tester.pump();
         await tester.runAsync(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await Future<void>.delayed(const Duration(milliseconds: 250));
         });
         await tester.pump();
+
+        for (int i = 0; i < 30; i++) {
+          if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+          await tester.runAsync(() async {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          });
+          await tester.pump();
+        }
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 1400));
+        expect(tester.takeException(), isNull);
+
+        final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+        ui.Image? image;
+        Uint8List? pngBytes;
+
+        await tester.runAsync(() async {
+          image = await boundary.toImage(pixelRatio: pixelRatio);
+          final byteData = await image!.toByteData(format: ui.ImageByteFormat.png);
+          pngBytes = byteData!.buffer.asUint8List();
+        });
+
+        final file = File('${outputDir.path}/$filename');
+        file.writeAsBytesSync(pngBytes!);
+        // ignore: avoid_print
+        print('Saved Real Screenshot: ${file.path} (${image!.width}x${image!.height} px)');
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        container.dispose();
+        await tester.pump(const Duration(seconds: 1));
+
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
       }
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 1400));
-
-      final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      ui.Image? image;
-      Uint8List? pngBytes;
-
-      await tester.runAsync(() async {
-        image = await boundary.toImage(pixelRatio: pixelRatio);
-        final byteData = await image!.toByteData(format: ui.ImageByteFormat.png);
-        pngBytes = byteData!.buffer.asUint8List();
-      });
-
-      final file = File('${outputDir.path}/$filename');
-      file.writeAsBytesSync(pngBytes!);
-      // ignore: avoid_print
-      print('Saved Real Screenshot: ${file.path} (${image!.width}x${image!.height} px)');
-
-      await tester.pumpWidget(const SizedBox());
-      container.dispose();
-      await tester.pump(const Duration(seconds: 1));
-
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
     }
 
     testWidgets('1. Capture Splash Screen Real', (WidgetTester tester) async {
@@ -326,7 +330,6 @@ void main() {
           initialBoxes: precheck.detectedBoxes,
           boardType: AppConstants.boardGeneralPcb,
         ),
-        extraImages: [FileImage(imgFile)],
         filename: '04_joint_review_calibration.png',
       );
     });
@@ -370,7 +373,6 @@ void main() {
       await captureWidget(
         tester: tester,
         widget: InspectionResultScreen(result: inferenceResult),
-        extraImages: [FileImage(annotatedFile)],
         filename: '05_inspection_result_reject.png',
       );
     });

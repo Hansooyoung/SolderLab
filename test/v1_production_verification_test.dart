@@ -127,10 +127,15 @@ void main() {
     v7Meta = await SolderModelMetadata.load();
   });
 
-  tearDownAll(() {
-    if (tempTestDir.existsSync()) {
-      tempTestDir.deleteSync(recursive: true);
-    }
+  tearDownAll(() async {
+    await AppDatabase.instance.close();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+    try {
+      if (tempTestDir.existsSync()) {
+        tempTestDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
   });
 
   group('Soldy-Net-V7 Two-Head, Uncut Lead Rejection, Live YUV420 & Parity', () {
@@ -586,6 +591,9 @@ void main() {
       addTearDown(container.dispose);
 
       // Verifikasi default locale 'en' & persistensi switch bahasa ke 'id' lalu kembali
+      addTearDown(() async {
+        await repo.setSetting('app_locale', 'en');
+      });
       expect(container.read(localeProvider), equals('en'));
       container.read(localeProvider.notifier).setLocale('id');
       await tester.pump();

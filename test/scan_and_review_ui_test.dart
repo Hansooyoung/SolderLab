@@ -11,6 +11,7 @@ import 'package:solderlab/data/database/app_database.dart';
 import 'package:solderlab/data/models/defect_type_model.dart';
 import 'package:solderlab/data/models/inspection_joint_model.dart';
 import 'package:solderlab/data/models/inspection_model.dart';
+import 'package:solderlab/data/repositories/inspection_repository.dart';
 import 'package:solderlab/presentation/screens/inspection_result_screen.dart';
 import 'package:solderlab/presentation/screens/joint_review_screen.dart';
 import 'package:solderlab/services/ai/ai_inference_service.dart';
@@ -18,21 +19,41 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory tempRootDir;
+
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     AppDatabase.customDbName = inMemoryDatabasePath;
+    tempRootDir = Directory.systemTemp.createTempSync('solderlab_ui_suite_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (MethodCall methodCall) async {
-      return Directory.systemTemp.path;
+      return tempRootDir.path;
     });
+  });
+
+  tearDownAll(() async {
+    await AppDatabase.instance.close();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+    try {
+      if (tempRootDir.existsSync()) {
+        tempRootDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
   });
 
   group('SOLDERLAB SCAN & REVIEW UI TESTS (EN DEFAULT + ID SWITCH)', () {
     late String testImagePath;
 
     setUp(() async {
-      final tempDir = Directory.systemTemp.createTempSync('qc_ui_test_');
+      final tempDir = Directory('${tempRootDir.path}/ui_case_${DateTime.now().microsecondsSinceEpoch}');
+      tempDir.createSync(recursive: true);
+      addTearDown(() {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      });
       final image = img.Image(width: 400, height: 400);
       img.fill(image, color: img.ColorRgb8(120, 120, 120));
       img.fillCircle(image, x: 200, y: 200, radius: 30, color: img.ColorRgb8(240, 240, 240));
@@ -86,7 +107,10 @@ void main() {
       expect(find.text('Confirm Solder Points (1 Pad)'), findsOneWidget);
       expect(find.text('1 PAD'), findsOneWidget);
 
-      // Verify instant Bahasa Indonesia toggle, then restore English default for subsequent tests
+      // Verify instant Bahasa Indonesia toggle, then guarantee English restore on teardown
+      addTearDown(() async {
+        await InspectionRepository(dbProvider: AppDatabase.instance).setSetting('app_locale', 'en');
+      });
       container.read(localeProvider.notifier).setLocale('id');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
       await tester.pumpAndSettle();
@@ -99,6 +123,13 @@ void main() {
     });
 
     testWidgets('2. InspectionResultScreen: Metrics, IPC Override, Persistence & Bilingual Parity', (WidgetTester tester) async {
+      await tester.runAsync(() async {
+        await AppDatabase.instance.close();
+        final db = await AppDatabase.instance.database;
+        await db.delete('inspection_joints');
+        await db.delete('inspections');
+      });
+
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -107,8 +138,8 @@ void main() {
       });
 
       final now = DateTime.now().toIso8601String();
+      // Match real inference shape: inspection id & joint row ids are null prior to Save to Log
       final mockInspection = InspectionModel(
-        id: 99,
         inspectionCode: 'SL-20261201-TEST99',
         inspectedAt: now,
         boardType: AppConstants.boardGeneralPcb,
@@ -124,8 +155,6 @@ void main() {
         manualReviewStatus: false,
         joints: [
           InspectionJointModel(
-            id: 1,
-            inspectionId: 99,
             jointIndex: 1,
             bbox: const NormalizedBoundingBox(x: 0.2, y: 0.3, width: 0.1, height: 0.1),
             result: 'FAIL',
@@ -141,11 +170,10 @@ void main() {
             ),
           ),
           InspectionJointModel(
-            id: 2,
-            inspectionId: 99,
             jointIndex: 2,
             bbox: const NormalizedBoundingBox(x: 0.4, y: 0.3, width: 0.1, height: 0.1),
             result: 'PASS',
+            defectTypeId: 1,
             confidence: 0.95,
           ),
         ],
@@ -213,7 +241,19 @@ void main() {
 
       expect(find.text('Saved'), findsOneWidget);
 
+      late List<InspectionModel> persistedRows;
+      await tester.runAsync(() async {
+        persistedRows = await InspectionRepository(dbProvider: AppDatabase.instance)
+            .getInspections(searchQuery: 'SL-20261201-TEST99');
+      });
+      expect(persistedRows.length, equals(1));
+      expect(persistedRows.first.overallResult, equals('PASS'));
+      expect(persistedRows.first.joints.length, equals(2));
+
       // Switch to Bahasa Indonesia and verify live UI translation
+      addTearDown(() async {
+        await InspectionRepository(dbProvider: AppDatabase.instance).setSetting('app_locale', 'en');
+      });
       container.read(localeProvider.notifier).setLocale('id');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
       await tester.pumpAndSettle();

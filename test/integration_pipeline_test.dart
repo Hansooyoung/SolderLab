@@ -11,6 +11,7 @@ import 'package:solderlab/data/models/defect_type_model.dart';
 import 'package:solderlab/data/repositories/inspection_repository.dart';
 import 'package:solderlab/services/ai/ai_inference_service.dart';
 import 'package:solderlab/services/ai/solder_localizer_service.dart';
+import 'package:solderlab/services/ai/solder_model_engine.dart';
 import 'package:solderlab/services/export/export_service.dart';
 
 void main() {
@@ -30,9 +31,13 @@ void main() {
 
   tearDownAll(() async {
     await AppDatabase.instance.close();
-    if (tempDocDir.existsSync()) {
-      tempDocDir.deleteSync(recursive: true);
-    }
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+    try {
+      if (tempDocDir.existsSync()) {
+        tempDocDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
   });
 
   test('END-TO-END PIPELINE: Image -> Detection -> AI Inference -> SQLite -> Export', () async {
@@ -81,7 +86,11 @@ void main() {
       const DefectTypeModel(id: 6, defectCode: 'D5_PINHOLE', defectName: 'Pinhole', description: 'Rongga gas', category: 'THERMAL', qualityStatus: 'FAIL'),
     ];
 
-    final aiService = AIInferenceService(defectTypes: defectTypes);
+    final metadata = await SolderModelMetadata.load();
+    final aiService = AIInferenceService(
+      defectTypes: defectTypes,
+      modelEngine: SolderModelEngine(metadata: metadata),
+    );
     final rawJpg = img.encodeJpg(testImg);
 
     final aiResult = await aiService.processMultiJointInspection(
@@ -97,6 +106,8 @@ void main() {
     print('   - Jumlah Cacat: ${aiResult.inspection?.failCount}');
     expect(aiResult.isQualityPass, isTrue);
     expect(aiResult.inspection, isNotNull);
+    expect(aiResult.inspection!.totalJoints, greaterThan(0));
+    expect(aiResult.inspection!.modelVersion, equals(AppConstants.defaultModelVersion));
 
     print('4. Menguji Persistensi Basis Data SQLite...');
     final repo = InspectionRepository();
@@ -116,13 +127,22 @@ void main() {
 
     print('6. Menguji Generator Ekspor CSV...');
     final csvPath = await ExportService.exportToCsv([fetched]);
-    print('   - CSV terbuat: $csvPath (Ukuran: ${File(csvPath).lengthSync()} bytes)');
-    expect(File(csvPath).existsSync(), isTrue);
+    final csvFile = File(csvPath);
+    print('   - CSV terbuat: $csvPath (Ukuran: ${csvFile.lengthSync()} bytes)');
+    expect(csvFile.existsSync(), isTrue);
+    final csvBytes = csvFile.readAsBytesSync();
+    expect(csvBytes.take(3).toList(), equals([0xEF, 0xBB, 0xBF]));
+    final csvContent = csvFile.readAsStringSync();
+    expect(csvContent, contains('"Inspection Code"'));
+    expect(csvContent, contains(fetched.inspectionCode));
 
     print('7. Menguji Generator Ekspor PDF...');
     final pdfPath = await ExportService.exportInspectionToPdf(fetched);
-    print('   - PDF terbuat: $pdfPath (Ukuran: ${File(pdfPath).lengthSync()} bytes)');
-    expect(File(pdfPath).existsSync(), isTrue);
+    final pdfFile = File(pdfPath);
+    print('   - PDF terbuat: $pdfPath (Ukuran: ${pdfFile.lengthSync()} bytes)');
+    expect(pdfFile.existsSync(), isTrue);
+    final pdfBytes = pdfFile.readAsBytesSync();
+    expect(String.fromCharCodes(pdfBytes.take(4)), equals('%PDF'));
 
     print('\n>>> SEMUA TAHAP END-TO-END PIPELINE BERJALAN 100% SUKSES! <<<');
   });

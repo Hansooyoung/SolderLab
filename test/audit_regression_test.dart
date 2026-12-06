@@ -44,6 +44,8 @@ void main() {
 
   tearDownAll(() async {
     await AppDatabase.instance.close();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     try {
       if (tempDocDir.existsSync()) {
         tempDocDir.deleteSync(recursive: true);
@@ -388,11 +390,12 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Bench Alpha 02'), findsOneWidget);
 
-      // Verify persisted to SQLite as well
+      // Verify persisted to SQLite as well, then restore default name
       late String persistedOp;
       await tester.runAsync(() async {
-        persistedOp = await InspectionRepository(dbProvider: AppDatabase.instance)
-            .getStringSetting('operator_name', '');
+        final repo = InspectionRepository(dbProvider: AppDatabase.instance);
+        persistedOp = await repo.getStringSetting('operator_name', '');
+        await repo.setSetting('operator_name', 'QC Technician');
       });
       expect(persistedOp, equals('Bench Alpha 02'));
     });
@@ -479,23 +482,63 @@ void main() {
     });
 
     testWidgets('8. PermissionScreen, WorkstationSetupScreen & Detail flows work cleanly', (tester) async {
-      // PermissionScreen toggle & grant flow
+      bool allowOsPermission = false;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(const MethodChannel('com.solderlab.app/platform'), (call) async {
-        if (call.method == 'requestCameraPermission') return true;
+        if (call.method == 'requestCameraPermission') return allowOsPermission;
         return null;
       });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(const MethodChannel('com.solderlab.app/platform'), null);
+      });
+
+      bool? permResult;
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(home: PermissionScreen()),
+        ProviderScope(
+          child: MaterialApp(
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    permResult = await Navigator.push<bool>(
+                      ctx,
+                      MaterialPageRoute(
+                        builder: (_) => const PermissionScreen(returnResultOnGrant: true),
+                      ),
+                    );
+                  },
+                  child: const Text('OPEN_PERM'),
+                ),
+              ),
+            ),
+          ),
         ),
       );
+      await tester.tap(find.text('OPEN_PERM'));
       await tester.pumpAndSettle();
+
+      // Switch OFF -> validation snackbar
       await tester.tap(find.byType(Switch));
       await tester.pump();
       await tester.tap(find.text('GRANT & CONTINUE'));
       await tester.pump();
       expect(find.text('Enable camera access so the solder scanner can operate.'), findsOneWidget);
+
+      // Switch ON + grant -> pops back true and persists in SQLite
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      allowOsPermission = true;
+      await tester.tap(find.text('GRANT & CONTINUE'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(permResult, isTrue);
+      expect(tester.takeException(), isNull);
+      late bool persistedPerm;
+      await tester.runAsync(() async {
+        persistedPerm = await InspectionRepository(dbProvider: AppDatabase.instance).isPermissionGranted();
+      });
+      expect(persistedPerm, isTrue);
 
       // WorkstationSetupScreen board selection & checklist toggle
       await tester.pumpWidget(
@@ -508,9 +551,6 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.textContaining('Some optical checks are unchecked'), findsOneWidget);
 
-      // Standalone History / IPC should render without error (will verify back button after fix)
-      expect(const HistoryScreen(), isA<Widget>());
-      expect(const IpcStandardScreen(), isA<Widget>());
       final repo = InspectionRepository(dbProvider: AppDatabase.instance);
       late int uncId;
       await tester.runAsync(() async {
@@ -580,6 +620,11 @@ void main() {
 
     testWidgets('10. JointReviewScreen enforces maxJointsPerScan cap and StatisticsScreen opens standalone guide', (tester) async {
       final imgFile = File(p.join(tempDocDir.path, 'cap_test_board.png'));
+      addTearDown(() {
+        try {
+          if (imgFile.existsSync()) imgFile.deleteSync();
+        } catch (_) {}
+      });
       final sampleImg = img.Image(width: 240, height: 240);
       img.fill(sampleImg, color: img.ColorRgb8(60, 110, 70));
       imgFile.writeAsBytesSync(img.encodePng(sampleImg));
@@ -708,6 +753,39 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.textContaining('#SL-SINGLE-01'), findsOneWidget);
+
+      // Swipe to delete: first Cancel, then confirm Delete and verify SQLite removal
+      await tester.drag(find.byType(Dismissible).first, const Offset(-500, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Delete Record?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.textContaining('#SL-SINGLE-01'), findsOneWidget);
+
+      await tester.drag(find.byType(Dismissible).first, const Offset(-500, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Delete'));
+      // Allow Dialog close + Dismissible 300ms resize animation to finish so onDismissed fires
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      late List<InspectionModel> afterDelete;
+      for (int i = 0; i < 20; i++) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          afterDelete = await InspectionRepository(dbProvider: AppDatabase.instance)
+              .getInspections(searchQuery: 'SL-SINGLE-01');
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+        if (afterDelete.isEmpty) break;
+      }
+      expect(find.textContaining('#SL-SINGLE-01'), findsNothing);
+      expect(afterDelete, isEmpty);
     });
   });
 }
