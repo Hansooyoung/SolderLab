@@ -17,14 +17,22 @@ class AppDatabase {
     if (existing != null && existing.isOpen) return existing;
     _database = null;
     final int gen = _openGeneration;
-    _openingDatabase ??= _initDB(customDbName).then((db) async {
-      if (gen != _openGeneration) {
-        if (db.isOpen) await db.close();
-        throw StateError('Database closed while opening');
-      }
-      _database = db;
-      return db;
-    }).whenComplete(() => _openingDatabase = null);
+    if (_openingDatabase == null) {
+      late final Future<Database> openFuture;
+      openFuture = _initDB(customDbName).then((db) async {
+        if (gen != _openGeneration) {
+          if (db.isOpen) await db.close();
+          throw StateError('Database closed while opening');
+        }
+        _database = db;
+        return db;
+      }).whenComplete(() {
+        if (identical(_openingDatabase, openFuture)) {
+          _openingDatabase = null;
+        }
+      });
+      _openingDatabase = openFuture;
+    }
     return _openingDatabase!;
   }
 

@@ -27,12 +27,31 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PLATFORM_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "hasCameraPermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        result.success(granted)
+                    }
                     "requestCameraPermission" -> handleRequestCameraPermission(result)
                     "shareExportFile" -> {
                         val path = call.argument<String>("path")
                         val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"
                         val title = call.argument<String>("title") ?: "Share SolderLab Report"
                         result.success(handleShareExportFile(path, mimeType, title))
+                    }
+                    "clearShareExports" -> {
+                        var deleted = 0
+                        val shareDir = File(filesDir, "exports")
+                        if (shareDir.exists()) {
+                            shareDir.listFiles()?.forEach { file ->
+                                if (file.isFile && file.delete()) {
+                                    deleted++
+                                }
+                            }
+                        }
+                        result.success(deleted)
                     }
                     else -> result.notImplemented()
                 }

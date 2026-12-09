@@ -90,11 +90,22 @@ class ExportService {
     try {
       final appDir = await getApplicationDocumentsDirectory();
       final exportDir = Directory('${appDir.path}/exports');
-      if (!await exportDir.exists()) return 0;
-      await for (final entity in exportDir.list(followLinks: false)) {
-        if (entity is File) {
-          await entity.delete();
-          deleted++;
+      if (await exportDir.exists()) {
+        await for (final entity in exportDir.list(followLinks: false)) {
+          if (entity is File) {
+            await entity.delete();
+            deleted++;
+          }
+        }
+      }
+      if (Platform.isAndroid) {
+        try {
+          final stagedDeleted = await _platformChannel.invokeMethod<int>('clearShareExports');
+          deleted += stagedDeleted ?? 0;
+        } on MissingPluginException {
+          // Abaikan pada environment unit test non-Android
+        } catch (e, st) {
+          developer.log('Clear staged share exports skipped: $e', name: 'ExportService', stackTrace: st);
         }
       }
     } catch (e, st) {

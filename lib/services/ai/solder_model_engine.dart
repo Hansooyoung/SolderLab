@@ -1237,40 +1237,44 @@ class SoldyHeadPayload {
 
     final numClasses = classes.length;
     final pMlp = Float64List(numClasses);
-    for (final mlp in mlps) {
-      final pr = mlp.predictProba(xz);
-      for (int c = 0; c < numClasses; c++) {
-        pMlp[c] += pr[c];
+    if (mlps.isNotEmpty) {
+      for (final mlp in mlps) {
+        final pr = mlp.predictProba(xz);
+        for (int c = 0; c < numClasses; c++) {
+          pMlp[c] += pr[c];
+        }
       }
-    }
-    final invMlp = 1.0 / mlps.length;
-    for (int c = 0; c < numClasses; c++) {
-      pMlp[c] *= invMlp;
+      final invMlp = 1.0 / mlps.length;
+      for (int c = 0; c < numClasses; c++) {
+        pMlp[c] *= invMlp;
+      }
     }
 
     final pRf = Float64List(numClasses);
-    for (final nodes in trees) {
-      int idx = 0;
-      while (true) {
-        final nd = nodes[idx];
-        if (nd[0] >= 0.5) {
-          for (int c = 0; c < numClasses; c++) {
-            pRf[c] += nd[1 + c];
+    if (trees.isNotEmpty) {
+      for (final nodes in trees) {
+        int idx = 0;
+        while (true) {
+          final nd = nodes[idx];
+          if (nd[0] >= 0.5) {
+            for (int c = 0; c < numClasses; c++) {
+              pRf[c] += nd[1 + c];
+            }
+            break;
           }
-          break;
+          final fi = nd[1].toInt();
+          final thr = nd[2];
+          idx = (rawFeat[fi] <= thr) ? nd[3].toInt() : nd[4].toInt();
         }
-        final fi = nd[1].toInt();
-        final thr = nd[2];
-        idx = (rawFeat[fi] <= thr) ? nd[3].toInt() : nd[4].toInt();
+      }
+      final invTrees = 1.0 / trees.length;
+      for (int c = 0; c < numClasses; c++) {
+        pRf[c] *= invTrees;
       }
     }
-    final invTrees = 1.0 / trees.length;
-    for (int c = 0; c < numClasses; c++) {
-      pRf[c] *= invTrees;
-    }
 
-    final wMlp = mlpWeight;
-    final wRf = 1.0 - wMlp;
+    final double wMlp = mlps.isEmpty ? 0.0 : (trees.isEmpty ? 1.0 : mlpWeight);
+    final double wRf = trees.isEmpty ? 0.0 : (mlps.isEmpty ? 1.0 : 1.0 - mlpWeight);
     final blended = Float64List(numClasses);
     for (int c = 0; c < numClasses; c++) {
       blended[c] = wMlp * pMlp[c] + wRf * pRf[c];
@@ -1603,42 +1607,47 @@ class SolderModelEngine {
     }
 
     final numClasses = metadata.classes.length;
+    final mlps = metadata.mlps!;
     final pMlp = Float64List(numClasses);
-    for (final mlp in metadata.mlps!) {
-      final pr = mlp.predictProba(xz);
-      for (int c = 0; c < numClasses; c++) {
-        pMlp[c] += pr[c];
+    if (mlps.isNotEmpty) {
+      for (final mlp in mlps) {
+        final pr = mlp.predictProba(xz);
+        for (int c = 0; c < numClasses; c++) {
+          pMlp[c] += pr[c];
+        }
       }
-    }
-    final invMlp = 1.0 / metadata.mlps!.length;
-    for (int c = 0; c < numClasses; c++) {
-      pMlp[c] *= invMlp;
+      final invMlp = 1.0 / mlps.length;
+      for (int c = 0; c < numClasses; c++) {
+        pMlp[c] *= invMlp;
+      }
     }
 
     final pRf = Float64List(numClasses);
     final trees = metadata.trees!;
-    for (final nodes in trees) {
-      int idx = 0;
-      while (true) {
-        final nd = nodes[idx];
-        if (nd[0] >= 0.5) {
-          for (int c = 0; c < numClasses; c++) {
-            pRf[c] += nd[1 + c];
+    if (trees.isNotEmpty) {
+      for (final nodes in trees) {
+        int idx = 0;
+        while (true) {
+          final nd = nodes[idx];
+          if (nd[0] >= 0.5) {
+            for (int c = 0; c < numClasses; c++) {
+              pRf[c] += nd[1 + c];
+            }
+            break;
           }
-          break;
+          final fi = nd[1].toInt();
+          final thr = nd[2];
+          idx = (rawFeat[fi] <= thr) ? nd[3].toInt() : nd[4].toInt();
         }
-        final fi = nd[1].toInt();
-        final thr = nd[2];
-        idx = (rawFeat[fi] <= thr) ? nd[3].toInt() : nd[4].toInt();
+      }
+      final invTrees = 1.0 / trees.length;
+      for (int c = 0; c < numClasses; c++) {
+        pRf[c] *= invTrees;
       }
     }
-    final invTrees = 1.0 / trees.length;
-    for (int c = 0; c < numClasses; c++) {
-      pRf[c] *= invTrees;
-    }
 
-    final wMlp = metadata.mlpWeight;
-    final wRf = 1.0 - wMlp;
+    final double wMlp = mlps.isEmpty ? 0.0 : (trees.isEmpty ? 1.0 : metadata.mlpWeight);
+    final double wRf = trees.isEmpty ? 0.0 : (mlps.isEmpty ? 1.0 : 1.0 - metadata.mlpWeight);
     final probsMap = <String, double>{};
     int bestSolderIdx = 0;
     double bestSolderProb = -1.0;

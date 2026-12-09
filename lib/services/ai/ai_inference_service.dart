@@ -890,13 +890,12 @@ class AIInferenceService {
         ? img.ColorRgb8(22, 163, 74)
         : (status == AppConstants.statusFail ? img.ColorRgb8(220, 38, 38) : img.ColorRgb8(217, 119, 6));
 
-    final int x1 = (x + w).clamp(0, image.width - 1);
-    final int y1 = (y + h).clamp(0, image.height - 1);
-
     for (int t = 0; t < 3; t++) {
       final int x0 = (x - t).clamp(0, image.width - 1);
       final int y0 = (y - t).clamp(0, image.height - 1);
-      img.drawRect(image, x1: x0, y1: y0, x2: x1, y2: y1, color: color);
+      final int x2 = (x + w + t).clamp(0, image.width - 1);
+      final int y2 = (y + h + t).clamp(0, image.height - 1);
+      img.drawRect(image, x1: x0, y1: y0, x2: x2, y2: y2, color: color);
     }
   }
 }
