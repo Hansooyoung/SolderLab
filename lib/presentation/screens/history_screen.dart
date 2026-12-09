@@ -331,14 +331,14 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             final dismissedId = item.id;
                             if (dismissedId == null) return;
                             setState(() => _dismissedIds.add(dismissedId));
+                            bool deleteSucceeded = false;
                             try {
                               await ref.read(repositoryProvider).deleteInspection(dismissedId);
+                              deleteSucceeded = true;
                             } catch (e) {
                               if (mounted) {
                                 setState(() => _dismissedIds.remove(dismissedId));
-                              }
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
+                                ScaffoldMessenger.of(this.context).showSnackBar(
                                   SnackBar(
                                     content: Text(
                                       isId ? 'Gagal menghapus log: $e' : 'Failed to delete record: $e',
@@ -348,10 +348,20 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                 );
                               }
                             } finally {
-                              ref.invalidate(statisticsProvider);
-                              ref.invalidate(recentInspectionsProvider);
-                              ref.invalidate(inspectionsListProvider);
-                              ref.invalidate(yieldTrendProvider);
+                              if (mounted) {
+                                ref.invalidate(statisticsProvider);
+                                ref.invalidate(recentInspectionsProvider);
+                                ref.invalidate(inspectionsListProvider);
+                                ref.invalidate(yieldTrendProvider);
+                                if (deleteSucceeded) {
+                                  try {
+                                    await ref.read(inspectionsListProvider.future);
+                                  } catch (_) {}
+                                  if (mounted) {
+                                    setState(() => _dismissedIds.remove(dismissedId));
+                                  }
+                                }
+                              }
                             }
                           },
                           child: PressableScale(

@@ -242,7 +242,7 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
             );
           },
           child: Semantics(
-            label: 'Maskot AI Soldy SolderLab',
+            label: 'SolderLab Soldy AI',
             child: SvgPicture.asset(
               'assets/branding/app_icon.svg',
               width: widget.size,

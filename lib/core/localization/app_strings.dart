@@ -681,7 +681,7 @@ class AppStrings {
       'id': 'Bahasa Indonesia',
     },
     'indonesianSubtitle': {
-      'en': 'Format resmi istilah teknis dan panduan IPC',
+      'en': 'Official Indonesian technical terms and IPC standard guide',
       'id': 'Format resmi istilah teknis dan panduan IPC',
     },
     'aiParamsSection': {

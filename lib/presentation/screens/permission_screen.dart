@@ -7,12 +7,34 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/animations/anim_kit.dart';
 import '../../core/localization/locale_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/repositories/inspection_repository.dart';
 import '../providers/inspection_providers.dart';
 import '../widgets/app_logo.dart';
 import 'main_navigation_scaffold.dart';
 
 /// Halaman Permintaan Perizinan Aplikasi SolderLab (Kamera Real-Time & Info Sandbox Offline)
 class PermissionScreen extends ConsumerStatefulWidget {
+  static const MethodChannel _platformChannel = MethodChannel('com.solderlab.app/platform');
+
+  /// Verifies both persisted onboarding flag and live Android CAMERA permission.
+  static Future<bool> isCameraAccessReady(InspectionRepository repo) async {
+    bool granted = true;
+    try {
+      granted = await repo.isPermissionGranted();
+    } catch (_) {
+      granted = true;
+    }
+    if (!granted || !Platform.isAndroid) return granted;
+    try {
+      final osGranted = await _platformChannel.invokeMethod<bool>('hasCameraPermission');
+      return osGranted ?? true;
+    } on MissingPluginException {
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   final bool returnResultOnGrant;
   const PermissionScreen({super.key, this.returnResultOnGrant = false});
 
@@ -21,14 +43,13 @@ class PermissionScreen extends ConsumerStatefulWidget {
 }
 
 class _PermissionScreenState extends ConsumerState<PermissionScreen> {
-  static const MethodChannel _platformChannel = MethodChannel('com.solderlab.app/platform');
   bool _cameraGranted = true;
   bool _isRequesting = false;
 
   Future<bool> _requestOsCameraPermission() async {
     if (!Platform.isAndroid) return true;
     try {
-      final granted = await _platformChannel.invokeMethod<bool>('requestCameraPermission');
+      final granted = await PermissionScreen._platformChannel.invokeMethod<bool>('requestCameraPermission');
       return granted ?? false;
     } on MissingPluginException {
       return true;

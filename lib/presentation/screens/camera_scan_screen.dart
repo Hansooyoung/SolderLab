@@ -134,14 +134,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     _isCameraTransitioning = true;
     CameraController? pendingCtrl;
     try {
-      bool granted = true;
-      try {
-        granted = await ref.read(repositoryProvider).isPermissionGranted();
-      } on MissingPluginException {
-        granted = true;
-      } catch (_) {
-        granted = true;
-      }
+      final granted = await PermissionScreen.isCameraAccessReady(ref.read(repositoryProvider));
 
       if (!granted && mounted) {
         final ok = await Navigator.push<bool>(
@@ -621,6 +614,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
   @override
   Widget build(BuildContext context) {
+    final isId = ref.watch(localeProvider) == 'id';
     final lightLabel = _lightStatus == 'OPTIMAL'
         ? ref.tr('hudLightOk')
         : (_lightStatus == 'DARK' ? ref.tr('hudLightDark') : ref.tr('hudLightGlare'));
@@ -658,13 +652,13 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           IconButton(
             icon: Icon(_isFlashOn ? Icons.flash_on : Icons.flash_off),
             color: _isFlashOn ? Colors.yellow : Colors.white,
-            tooltip: 'Flash',
+            tooltip: isId ? 'Lampu Kilat' : 'Flash',
             onPressed: _toggleFlash,
           ),
           IconButton(
             icon: Icon(_isMultiJointMode ? Icons.grid_view : Icons.crop_free),
             color: Colors.white,
-            tooltip: _isMultiJointMode ? 'Multi-Solder' : 'Macro Mode',
+            tooltip: _isMultiJointMode ? ref.tr('multiJointMode') : ref.tr('singleMacroMode'),
             onPressed: () {
               setState(() {
                 _isMultiJointMode = !_isMultiJointMode;

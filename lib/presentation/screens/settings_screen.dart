@@ -108,7 +108,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final conf = await repo.getDoubleSetting('confidence_threshold', AppConstants.defaultConfidenceThreshold);
       final blur = await repo.getDoubleSetting('blur_threshold', AppConstants.defaultBlurThreshold);
       final opName = await repo.getStringSetting('operator_name', 'QC Technician');
-      final permGranted = await repo.isPermissionGranted();
+      final permGranted = await PermissionScreen.isCameraAccessReady(repo);
       if (!mounted) return;
       setState(() {
         _confidenceThreshold = conf.clamp(0.20, 0.95);

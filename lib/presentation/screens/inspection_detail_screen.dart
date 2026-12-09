@@ -29,6 +29,7 @@ class InspectionDetailScreen extends ConsumerStatefulWidget {
 class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen> {
   InspectionModel? _item;
   bool _loading = true;
+  bool _isExportingPdf = false;
 
   @override
   void initState() {
@@ -110,24 +111,23 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
 
     try {
       await ref.read(repositoryProvider).updateInspectionReview(updated);
+      if (!mounted) return;
       ref.invalidate(statisticsProvider);
       ref.invalidate(recentInspectionsProvider);
       ref.invalidate(inspectionsListProvider);
       ref.invalidate(yieldTrendProvider);
 
-      if (mounted) {
-        setState(() => _item = updated);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isId
-                  ? 'Titik #${joint.jointIndex} diperbarui ke ${selected.defectCode}.'
-                  : 'Joint #${joint.jointIndex} updated to ${selected.defectCode}.',
-            ),
-            backgroundColor: AppTheme.slateBlue,
+      setState(() => _item = updated);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isId
+                ? 'Titik #${joint.jointIndex} diperbarui ke ${selected.defectCode}.'
+                : 'Joint #${joint.jointIndex} updated to ${selected.defectCode}.',
           ),
-        );
-      }
+          backgroundColor: AppTheme.slateBlue,
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -136,6 +136,40 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
             backgroundColor: AppTheme.failRed,
           ),
         );
+      }
+    }
+  }
+
+  Future<void> _exportPdf(InspectionModel item, String locale) async {
+    if (_isExportingPdf) return;
+    setState(() => _isExportingPdf = true);
+    try {
+      final path = await ExportService.exportInspectionToPdf(item, locale: locale);
+      final shared = await ExportService.shareExportFile(
+        path,
+        mimeType: 'application/pdf',
+        title: ref.tr('sharePdfTitle'),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(shared ? ref.tr('openingPdfShare') : '${ref.tr('pdfCreated')}: $path'),
+            backgroundColor: AppTheme.slateBlue,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${ref.tr('exportFailed')}: $e'),
+            backgroundColor: AppTheme.failRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingPdf = false);
       }
     }
   }
@@ -182,33 +216,7 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined, color: AppTheme.slateBlue),
             tooltip: ref.tr('exportPdfTooltip'),
-            onPressed: () async {
-              try {
-                final path = await ExportService.exportInspectionToPdf(item, locale: locale);
-                final shared = await ExportService.shareExportFile(
-                  path,
-                  mimeType: 'application/pdf',
-                  title: ref.tr('sharePdfTitle'),
-                );
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(shared ? ref.tr('openingPdfShare') : '${ref.tr('pdfCreated')}: $path'),
-                      backgroundColor: AppTheme.slateBlue,
-                    ),
-                  );
-                }
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('${ref.tr('exportFailed')}: $e'),
-                      backgroundColor: AppTheme.failRed,
-                    ),
-                  );
-                }
-              }
-            },
+            onPressed: _isExportingPdf ? null : () => _exportPdf(item, locale),
           ),
         ],
       ),

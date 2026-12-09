@@ -38,12 +38,7 @@ class _WorkstationSetupScreenState extends ConsumerState<WorkstationSetupScreen>
     if (_isStarting) return;
     _isStarting = true;
     try {
-      bool granted = true;
-      try {
-        granted = await ref.read(repositoryProvider).isPermissionGranted();
-      } catch (_) {
-        granted = true;
-      }
+      final granted = await PermissionScreen.isCameraAccessReady(ref.read(repositoryProvider));
 
       if (!granted && mounted) {
         final ok = await Navigator.push<bool>(

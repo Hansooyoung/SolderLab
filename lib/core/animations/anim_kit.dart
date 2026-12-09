@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../localization/app_strings.dart';
 import '../theme/app_theme.dart';
 
 /// Kit animasi SolderLab (murni Flutter native, tanpa dependensi tambahan).
@@ -375,9 +376,7 @@ class AnimatedSparkline extends StatelessWidget {
         height: height,
         child: Center(
           child: Text(
-            locale == 'id'
-                ? 'Butuh minimal 2 hari data untuk tren'
-                : 'Need at least 2 days of data for trend',
+            AppStrings.tr('sparklineNeed2Days', locale),
             style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
           ),
         ),

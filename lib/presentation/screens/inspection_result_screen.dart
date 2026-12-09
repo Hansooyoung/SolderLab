@@ -35,6 +35,7 @@ class InspectionResultScreen extends ConsumerStatefulWidget {
 class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen> {
   bool _isSaving = false;
   bool _isSaved = false;
+  bool _isExportingPdf = false;
   InspectionModel? _currentInspection;
 
   @override
@@ -198,7 +199,8 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
   }
 
   Future<void> _exportPdf() async {
-    if (_currentInspection == null) return;
+    if (_currentInspection == null || _isExportingPdf) return;
+    setState(() => _isExportingPdf = true);
     final locale = ref.read(localeProvider);
     try {
       final path = await ExportService.exportInspectionToPdf(_currentInspection!, locale: locale);
@@ -220,6 +222,10 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('${ref.tr('exportFailed')}: $e')),
         );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingPdf = false);
       }
     }
   }
@@ -287,9 +293,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
     final String bannerHeadline = isPass
         ? ref.tr('passHeadline')
         : (isUncertain
-            ? (isId
-                ? 'Perlu Verifikasi Manual (${insp.uncertainCount} Titik)'
-                : 'Manual Verification Needed (${insp.uncertainCount} Joints)')
+            ? '${ref.tr('uncertainHeadline')} (${insp.uncertainCount} ${isId ? 'Titik' : (insp.uncertainCount == 1 ? 'Joint' : 'Joints')})'
             : (isId
                 ? 'Terdapat ${insp.failCount} Titik Solder Perlu Rework'
                 : '${insp.failCount} Solder Joint(s) Require Rework'));
@@ -326,7 +330,7 @@ class _InspectionResultScreenState extends ConsumerState<InspectionResultScreen>
           IconButton(
             icon: const Icon(Icons.picture_as_pdf_outlined, color: AppTheme.slateBlue),
             tooltip: ref.tr('exportPdfTooltip'),
-            onPressed: _exportPdf,
+            onPressed: _isExportingPdf ? null : _exportPdf,
           ),
         ],
       ),
