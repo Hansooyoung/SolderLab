@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `test/audit_regression_test.dart` and `test/coverage_hardening_test.dart` covering audited runtime, SQLite migrations (`v1..v4 -> v5`), >1,000-row chunked queries, `SoldyBackgroundWorker` isolate execution, CSV/PDF export guards, localization race protection, swipe-to-delete, and rework flows, plus hardened isolation across all existing suites.
 
 ### Removed
+- 28 unreferenced legacy icon, cover, and branding assets (`assets/icons/*.svg`, duplicate `assets/branding/*` drafts, and `assets/images/**`), retaining `assets/branding/app_icon.{png,svg}`, `assets/branding/solderlab_app_cover.png` (GitHub README banner), and `assets/models/{soldy_v7_model.json,model_metadata.json,labels.txt}`.
 - Unused prototype screen drafts (`lib/presentation/prototypes/figcraft_*.dart`), unused UI helper widgets (`pillowy_card.dart`, `wavy_header.dart`), and unused `csv` dependency from `pubspec.yaml`.
 
 ## [1.0.2-beta.1] - 2026-12-02
