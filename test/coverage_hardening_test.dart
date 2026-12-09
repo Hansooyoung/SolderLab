@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:solderlab/core/animations/anim_kit.dart';
 import 'package:solderlab/core/constants/app_constants.dart';
+import 'package:solderlab/core/localization/app_strings.dart';
 import 'package:solderlab/core/localization/locale_provider.dart';
 import 'package:solderlab/core/utils/bounding_box.dart';
 import 'package:solderlab/core/utils/image_quality_checker.dart';
@@ -13,6 +17,7 @@ import 'package:solderlab/data/database/app_database.dart';
 import 'package:solderlab/data/models/inspection_joint_model.dart';
 import 'package:solderlab/data/models/inspection_model.dart';
 import 'package:solderlab/data/repositories/inspection_repository.dart';
+import 'package:solderlab/presentation/providers/inspection_providers.dart';
 import 'package:solderlab/presentation/screens/history_screen.dart';
 import 'package:solderlab/presentation/screens/inspection_detail_screen.dart';
 import 'package:solderlab/presentation/screens/inspection_result_screen.dart';
@@ -813,5 +818,330 @@ void main() {
       expect(find.text('Device Permissions'), findsOneWidget);
       expect(find.byType(PermissionScreen), findsOneWidget);
     });
+
+    test('11. AppDatabase close race safety & empty-ensemble SoldyHeadPayload fallback', () async {
+      await AppDatabase.instance.close();
+      final raceOpen = AppDatabase.instance.database;
+      final closeFuture = AppDatabase.instance.close();
+      Object? openErr;
+      try {
+        await raceOpen;
+      } catch (e) {
+        openErr = e;
+      }
+      await closeFuture;
+      if (openErr != null) {
+        expect(openErr, isA<StateError>());
+      }
+
+      final f1 = AppDatabase.instance.database;
+      final f2 = AppDatabase.instance.database;
+      final dbs = await Future.wait([f1, f2]);
+      expect(identical(dbs[0], dbs[1]), isTrue);
+      expect(dbs[0].isOpen, isTrue);
+
+      final zeroFeat = Float32List(4);
+      final rfOnlyHead = SoldyHeadPayload(
+        classes: const ['A', 'B'],
+        mlpWeight: 0.75,
+        threshold: 0.5,
+        mean: Float32List(4),
+        std: Float32List.fromList([1, 1, 1, 1]),
+        mlps: const [],
+        trees: const [
+          [
+            [1.0, 0.25, 0.75],
+          ],
+        ],
+      );
+      final rfPred = rfOnlyHead.predictRaw(zeroFeat);
+      expect(rfPred[0], closeTo(0.25, 1e-6));
+      expect(rfPred[1], closeTo(0.75, 1e-6));
+
+      final emptyBothHead = SoldyHeadPayload(
+        classes: const ['A', 'B'],
+        mlpWeight: 0.75,
+        threshold: 0.5,
+        mean: Float32List(4),
+        std: Float32List.fromList([1, 1, 1, 1]),
+        mlps: const [],
+        trees: const [],
+      );
+      final emptyPred = emptyBothHead.predictRaw(zeroFeat);
+      expect(emptyPred.every((v) => v.isFinite && v == 0.0), isTrue);
+
+      final mlpOnlyMeta = SolderModelMetadata(
+        modelName: 'Empty-V6-Guard',
+        datasetSource: 'test',
+        trainingDate: '2026-12-09',
+        classes: const [AppConstants.defectPass, AppConstants.defectD4],
+        featureMean: List<double>.filled(80, 0.0),
+        featureStd: List<double>.filled(80, 1.0),
+        centroids: const [],
+        isV6: true,
+        mlpWeight: 0.8,
+        v6Mean: Float32List(80),
+        v6Std: Float32List.fromList(List<double>.filled(80, 1.0)),
+        mlps: const [],
+        trees: const [],
+      );
+      final patch = img.Image(width: 32, height: 32);
+      final pred = SolderModelEngine(metadata: mlpOnlyMeta).predict(patch, 0.5);
+      expect(pred.confidence.isFinite, isTrue);
+    });
+
+    testWidgets('12. HistoryScreen swipe-delete error rollback & unmounted ref safety', (tester) async {
+      await tester.runAsync(resetDatabaseTables);
+      final completers = <Completer<void>>[
+        Completer<void>(),
+        Completer<void>(),
+      ];
+      int callIdx = 0;
+
+      final seededId = await tester.runAsync(() async {
+        final repo = InspectionRepository(dbProvider: AppDatabase.instance);
+        return await repo.saveInspection(
+          InspectionModel(
+            inspectionCode: 'SL-HIST-ROLLBACK',
+            inspectedAt: DateTime.now().toIso8601String(),
+            boardType: AppConstants.boardGeneralPcb,
+            totalJoints: 1,
+            passCount: 1,
+            failCount: 0,
+            uncertainCount: 0,
+            overallResult: AppConstants.statusPass,
+            imagePath: '',
+            modelVersion: AppConstants.defaultModelVersion,
+            totalInferenceTimeMs: 12,
+            imageQualityStatus: 'OPTIMAL',
+            manualReviewStatus: false,
+            joints: const [
+              InspectionJointModel(
+                jointIndex: 1,
+                bbox: NormalizedBoundingBox(x: 0.2, y: 0.2, width: 0.1, height: 0.1),
+                result: AppConstants.statusPass,
+                defectTypeId: 1,
+                confidence: 0.95,
+              ),
+            ],
+          ),
+        );
+      });
+      expect(seededId, isNotNull);
+
+      final fakeRepo = _ControllableDeleteRepo(
+        onDelete: (_) {
+          final idx = callIdx < completers.length ? callIdx++ : completers.length - 1;
+          return completers[idx].future;
+        },
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(fakeRepo),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: HistoryScreen()),
+        ),
+      );
+      for (int i = 0; i < 30; i++) {
+        if (find.textContaining('#SL-HIST-ROLLBACK').evaluate().isNotEmpty) break;
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('#SL-HIST-ROLLBACK'), findsOneWidget);
+
+      // Swipe to delete -> confirm -> fails -> card rolls back
+      await tester.drag(find.byType(Dismissible).first, const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      completers[0].completeError(Exception('disk_io_fail'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Failed to delete record:'), findsOneWidget);
+      expect(find.textContaining('#SL-HIST-ROLLBACK'), findsOneWidget);
+
+      // Swipe again, unmount BEFORE async delete resolves -> no disposed ref crash
+      await tester.drag(find.byType(Dismissible).first, const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpWidget(const SizedBox.shrink());
+      completers[1].complete();
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('13. InspectionResultScreen & DetailScreen PDF double-tap concurrency guard & uncertainHeadline', (tester) async {
+      await tester.runAsync(resetDatabaseTables);
+      final savedId = await tester.runAsync(() async {
+        final repo = InspectionRepository(dbProvider: AppDatabase.instance);
+        return await repo.saveInspection(
+          InspectionModel(
+            inspectionCode: 'SL-PDF-LOCK',
+            inspectedAt: DateTime.now().toIso8601String(),
+            boardType: AppConstants.boardGeneralPcb,
+            totalJoints: 2,
+            passCount: 0,
+            failCount: 0,
+            uncertainCount: 2,
+            overallResult: AppConstants.statusUncertain,
+            imagePath: '',
+            modelVersion: AppConstants.defaultModelVersion,
+            totalInferenceTimeMs: 18,
+            imageQualityStatus: 'OPTIMAL',
+            manualReviewStatus: false,
+            joints: const [
+              InspectionJointModel(
+                jointIndex: 1,
+                bbox: NormalizedBoundingBox(x: 0.1, y: 0.1, width: 0.1, height: 0.1),
+                result: AppConstants.statusUncertain,
+                confidence: 0.41,
+              ),
+              InspectionJointModel(
+                jointIndex: 2,
+                bbox: NormalizedBoundingBox(x: 0.3, y: 0.3, width: 0.1, height: 0.1),
+                result: AppConstants.statusUncertain,
+                confidence: 0.43,
+              ),
+            ],
+          ),
+        );
+      });
+
+      final uncertainResult = MultiSolderInferenceResult(
+        isQualityPass: true,
+        qualityMessage: 'OPTIMAL',
+        totalLatencyMs: 18,
+        inspection: InspectionModel(
+          inspectionCode: 'SL-UNCERTAIN-02',
+          inspectedAt: DateTime.now().toIso8601String(),
+          boardType: AppConstants.boardGeneralPcb,
+          totalJoints: 2,
+          passCount: 0,
+          failCount: 0,
+          uncertainCount: 2,
+          overallResult: AppConstants.statusUncertain,
+          imagePath: '',
+          modelVersion: AppConstants.defaultModelVersion,
+          totalInferenceTimeMs: 18,
+          imageQualityStatus: 'OPTIMAL',
+          manualReviewStatus: false,
+          joints: const [],
+        ),
+      );
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(key: UniqueKey(), home: InspectionResultScreen(result: uncertainResult)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Manual Verification Needed (2 Joints)'), findsOneWidget);
+
+      final resPdfBtn = find.widgetWithIcon(IconButton, Icons.picture_as_pdf_outlined);
+      expect(tester.widget<IconButton>(resPdfBtn).onPressed, isNotNull);
+      await tester.tap(resPdfBtn);
+      await tester.pump();
+      expect(tester.widget<IconButton>(resPdfBtn).onPressed, isNull);
+      for (int i = 0; i < 40; i++) {
+        if (tester.widget<IconButton>(resPdfBtn).onPressed != null &&
+            find.textContaining('PDF report created').evaluate().isNotEmpty) {
+          break;
+        }
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(tester.widget<IconButton>(resPdfBtn).onPressed, isNotNull);
+      expect(find.textContaining('PDF report created'), findsOneWidget);
+
+      // DetailScreen PDF button guard
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(key: UniqueKey(), home: InspectionDetailScreen(inspectionId: savedId!)),
+        ),
+      );
+      for (int i = 0; i < 30; i++) {
+        if (find.widgetWithIcon(IconButton, Icons.picture_as_pdf_outlined).evaluate().isNotEmpty) break;
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+
+      final detPdfBtn = find.widgetWithIcon(IconButton, Icons.picture_as_pdf_outlined);
+      expect(tester.widget<IconButton>(detPdfBtn).onPressed, isNotNull);
+      await tester.tap(detPdfBtn);
+      await tester.pump();
+      expect(tester.widget<IconButton>(detPdfBtn).onPressed, isNull);
+      for (int i = 0; i < 40; i++) {
+        if (tester.widget<IconButton>(detPdfBtn).onPressed != null &&
+            find.textContaining('PDF report created').evaluate().isNotEmpty) {
+          break;
+        }
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(tester.widget<IconButton>(detPdfBtn).onPressed, isNotNull);
+      expect(find.textContaining('PDF report created'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('14. AppStrings EN indonesianSubtitle, AnimatedSparkline i18n, and Android manifest config', (tester) async {
+      final enSub = AppStrings.tr('indonesianSubtitle', 'en');
+      final idSub = AppStrings.tr('indonesianSubtitle', 'id');
+      expect(enSub, isNot(contains('Format resmi')));
+      expect(idSub, contains('Format resmi'));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                AnimatedSparkline(values: [80.0], locale: 'en'),
+                AnimatedSparkline(values: [80.0], locale: 'id'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Need at least 2 days of data for trend'), findsOneWidget);
+      expect(find.text('Butuh minimal 2 hari data untuk tren'), findsOneWidget);
+
+      final mainManifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      final releaseManifest = File('android/app/src/release/AndroidManifest.xml').readAsStringSync();
+      final stylesXml = File('android/app/src/main/res/values/styles.xml').readAsStringSync();
+
+      expect(mainManifest, isNot(contains('android.permission.INTERNET')));
+      expect(mainManifest, contains('android.hardware.camera.any'));
+      expect(releaseManifest, contains('android.permission.INTERNET'));
+      expect(releaseManifest, contains('tools:node="remove"'));
+      expect(stylesXml, contains('@color/splash_background'));
+    });
   });
+}
+
+class _ControllableDeleteRepo extends InspectionRepository {
+  final Future<void> Function(int id) onDelete;
+
+  _ControllableDeleteRepo({required this.onDelete}) : super(dbProvider: AppDatabase.instance);
+
+  @override
+  Future<void> deleteInspection(int id) => onDelete(id);
 }
