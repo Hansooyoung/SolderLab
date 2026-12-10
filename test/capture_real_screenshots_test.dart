@@ -24,8 +24,20 @@ import 'package:solderlab/services/ai/solder_model_engine.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<void> _loadRealFlutterFonts() async {
-  final flutterRoot = Platform.environment['FLUTTER_ROOT'] ?? r'C:\src\flutter';
-  final fontsDir = Directory(p.join(flutterRoot, 'bin', 'cache', 'artifacts', 'material_fonts'));
+  final execDir = Directory(p.dirname(Platform.resolvedExecutable));
+  final candidates = <String>[
+    if (Platform.environment['FLUTTER_ROOT'] != null)
+      p.join(Platform.environment['FLUTTER_ROOT']!, 'bin', 'cache', 'artifacts', 'material_fonts'),
+    p.join(execDir.path, '..', '..', 'material_fonts'),
+    p.join(execDir.path, '..', '..', '..', 'material_fonts'),
+    r'C:\src\flutter\bin\cache\artifacts\material_fonts',
+  ];
+  final Directory fontsDir = candidates
+      .map((c) => Directory(p.normalize(c)))
+      .firstWhere(
+        (d) => d.existsSync(),
+        orElse: () => Directory(candidates.first),
+      );
   if (!fontsDir.existsSync()) {
     throw StateError('Flutter material_fonts directory not found at ${fontsDir.path}');
   }
