@@ -38,11 +38,11 @@ class _FadeSlideInState extends State<FadeSlideIn> with SingleTickerProviderStat
   void initState() {
     super.initState();
     final delayMs = (widget.step.inMilliseconds * widget.index).clamp(0, 700);
-    final total = widget.base.inMilliseconds + delayMs;
+    final total = math.max(1, widget.base.inMilliseconds + delayMs);
     _c = AnimationController(vsync: this, duration: Duration(milliseconds: total));
     _t = CurvedAnimation(
       parent: _c,
-      curve: Interval(delayMs / total, 1.0, curve: Curves.easeOutCubic),
+      curve: Interval((delayMs / total).clamp(0.0, 0.999), 1.0, curve: Curves.easeOutCubic),
     );
     _c.forward();
   }
@@ -166,9 +166,13 @@ class _PulseGlowState extends State<PulseGlow> with SingleTickerProviderStateMix
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
 
   @override
-  void initState() {
-    super.initState();
-    _c.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_reduceMotion(context)) {
+      _c.stop();
+    } else if (!_c.isAnimating) {
+      _c.repeat();
+    }
   }
 
   @override
@@ -220,15 +224,18 @@ class AnimatedBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final f = fraction.clamp(0.0, 1.0);
-    return Container(
-      width: double.infinity,
-      height: height,
-      decoration: BoxDecoration(color: trackColor, borderRadius: BorderRadius.circular(height)),
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final target = math.max(f * c.maxWidth, f > 0 ? height : 0.0);
-          return Align(
+    final f = fraction.isFinite ? fraction.clamp(0.0, 1.0) : 0.0;
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (!c.maxWidth.isFinite || c.maxWidth <= 0) {
+          return const SizedBox.shrink();
+        }
+        final target = math.max(f * c.maxWidth, f > 0 ? height : 0.0);
+        return Container(
+          width: c.maxWidth,
+          height: height,
+          decoration: BoxDecoration(color: trackColor, borderRadius: BorderRadius.circular(height)),
+          child: Align(
             alignment: Alignment.centerLeft,
             child: _reduceMotion(context)
                 ? Container(
@@ -244,9 +251,9 @@ class AnimatedBar extends StatelessWidget {
                       decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(height)),
                     ),
                   ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -304,9 +311,14 @@ class _ScanSweepState extends State<ScanSweep> with SingleTickerProviderStateMix
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
 
   @override
-  void initState() {
-    super.initState();
-    _c.repeat(reverse: true);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_reduceMotion(context)) {
+      _c.stop();
+      _c.value = 0.5;
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
   }
 
   @override
@@ -317,6 +329,14 @@ class _ScanSweepState extends State<ScanSweep> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
+    if (_reduceMotion(context)) {
+      return IgnorePointer(
+        child: CustomPaint(
+          painter: _SweepPainter(0.5, widget.color),
+          size: Size.infinite,
+        ),
+      );
+    }
     return IgnorePointer(
       child: AnimatedBuilder(
         animation: _c,

@@ -48,7 +48,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       if (!mounted) return;
       if (allList.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(ref.tr('noHistoryToExport'))),
+          SnackBar(content: Text(ref.trRead('noHistoryToExport'))),
         );
         return;
       }
@@ -56,7 +56,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       final shared = await ExportService.shareExportFile(
         path,
         mimeType: 'text/csv',
-        title: ref.tr('shareCsvTitle'),
+        title: ref.trRead('shareCsvTitle'),
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -75,7 +75,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${ref.tr('exportFailed')}: $e'),
+            content: Text('${ref.trRead('exportFailed')}: $e'),
             backgroundColor: AppTheme.failRed,
           ),
         );
@@ -253,7 +253,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   }
 
                   if (filtered.isEmpty) {
-                    return Padding(
+                    return SingleChildScrollView(
                       padding: EdgeInsets.fromLTRB(24, 16, 24, listBottomPad),
                       child: Center(
                         child: SoldyCoachBanner(
@@ -299,13 +299,14 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                             child: const Icon(Icons.delete_outline_rounded, color: AppTheme.failRed),
                           ),
                           confirmDismiss: (_) async {
+                            if (item.id == null) return false;
                             return await showDialog<bool>(
                               context: context,
                               builder: (ctx) => AlertDialog(
                                 backgroundColor: Colors.white,
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                 title: Text(
-                                  ref.tr('deleteHistoryTitle'),
+                                  ref.trRead('deleteHistoryTitle'),
                                   style: const TextStyle(fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
                                 ),
                                 content: Text(
@@ -316,12 +317,12 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                 actions: [
                                   TextButton(
                                     onPressed: () => Navigator.pop(ctx, false),
-                                    child: Text(ref.tr('cancel')),
+                                    child: Text(ref.trRead('cancel')),
                                   ),
                                   ElevatedButton(
                                     onPressed: () => Navigator.pop(ctx, true),
                                     style: ElevatedButton.styleFrom(backgroundColor: AppTheme.failRed),
-                                    child: Text(ref.tr('delete'), style: const TextStyle(color: Colors.white)),
+                                    child: Text(ref.trRead('delete'), style: const TextStyle(color: Colors.white)),
                                   ),
                                 ],
                               ),

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/theme/app_theme.dart';
@@ -45,7 +46,7 @@ class _SoldyCoachBannerState extends State<SoldyCoachBanner> {
   @override
   void didUpdateWidget(covariant SoldyCoachBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.messages.length != widget.messages.length) {
+    if (!listEquals(oldWidget.messages, widget.messages)) {
       _msgIndex = 0;
     }
   }
@@ -97,7 +98,7 @@ class _SoldyCoachBannerState extends State<SoldyCoachBanner> {
               SoldyAvatarAnimated(
                 size: 56,
                 mood: widget.mood,
-                onTap: _cycleTip,
+                onTap: hasMultiple ? _cycleTip : null,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -212,6 +213,8 @@ class _SoldyCoachBannerState extends State<SoldyCoachBanner> {
                           icon: const Icon(Icons.chevron_right_rounded, size: 15),
                           label: Text(
                             widget.actionLabel!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
                           ),
                         ),

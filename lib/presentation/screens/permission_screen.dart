@@ -64,7 +64,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
     if (!_cameraGranted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(ref.tr('enableCameraSnack')),
+          content: Text(ref.trRead('enableCameraSnack')),
           backgroundColor: AppTheme.failRed,
         ),
       );
@@ -78,7 +78,7 @@ class _PermissionScreenState extends ConsumerState<PermissionScreen> {
       if (!osGranted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(ref.tr('cameraDeniedSnack')),
+            content: Text(ref.trRead('cameraDeniedSnack')),
             backgroundColor: AppTheme.failRed,
           ),
         );

@@ -24,12 +24,21 @@ class CameraScanScreen extends ConsumerStatefulWidget {
   final bool isRework;
   final int? parentInspectionId;
   final String boardType;
+  final Future<List<CameraDescription>> Function()? availableCamerasLoader;
+  final CameraController Function(
+    CameraDescription description,
+    ResolutionPreset preset, {
+    bool enableAudio,
+    ImageFormatGroup? imageFormatGroup,
+  })? cameraControllerBuilder;
 
   const CameraScanScreen({
     super.key,
     this.isRework = false,
     this.parentInspectionId,
     this.boardType = AppConstants.boardGeneralPcb,
+    this.availableCamerasLoader,
+    this.cameraControllerBuilder,
   });
 
   @override
@@ -53,6 +62,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   List<NormalizedBoundingBox> _activeBoxes = [];
   bool _isProcessingLiveFrame = false;
   bool _isCameraTransitioning = false;
+  Future<void>? _activeDisposal;
   DateTime _lastFrameTime = DateTime.now();
   int _sensorOrientation = 90;
   AIInferenceService? _aiService;
@@ -74,19 +84,25 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   void _disposeCameraSync() {
     final ctrl = _cameraController;
     _cameraController = null;
-    if (ctrl != null) {
-      if (ctrl.value.isStreamingImages) {
-        try {
-          ctrl.stopImageStream();
-        } catch (e, st) {
-          developer.log('Stop stream saat dispose gagal: $e', name: 'CameraScanScreen', stackTrace: st);
-        }
-      }
-      ctrl.dispose();
+    if (ctrl == null) return;
+    if (ctrl.value.isInitialized && ctrl.value.isStreamingImages) {
+      ctrl.stopImageStream().catchError((Object e, StackTrace st) {
+        developer.log('Stop stream saat dispose gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+      }).whenComplete(() {
+        ctrl.dispose().catchError((Object e, StackTrace st) {
+          developer.log('Dispose kamera saat unmount gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+        });
+      });
+    } else {
+      ctrl.dispose().catchError((Object e, StackTrace st) {
+        developer.log('Dispose kamera saat unmount gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+      });
     }
   }
 
-  Future<void> _disposeCamera() async {
+  Future<void> _disposeCamera() {
+    final existing = _activeDisposal;
+    if (existing != null) return existing;
     final ctrl = _cameraController;
     _cameraController = null;
     if (mounted) {
@@ -94,16 +110,27 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         _isCameraInitialized = false;
       });
     }
-    if (ctrl != null) {
-      if (ctrl.value.isStreamingImages) {
-        try {
+    if (ctrl == null) return Future<void>.value();
+    final Future<void> op = () async {
+      try {
+        if (ctrl.value.isInitialized && ctrl.value.isStreamingImages) {
           await ctrl.stopImageStream();
-        } catch (e, st) {
-          developer.log('Stop stream gagal: $e', name: 'CameraScanScreen', stackTrace: st);
         }
+      } catch (e, st) {
+        developer.log('Stop stream gagal: $e', name: 'CameraScanScreen', stackTrace: st);
       }
-      await ctrl.dispose();
-    }
+      try {
+        await ctrl.dispose();
+      } catch (e, st) {
+        developer.log('Dispose kamera gagal: $e', name: 'CameraScanScreen', stackTrace: st);
+      }
+    }();
+    late final Future<void> tracked;
+    tracked = op.whenComplete(() {
+      if (identical(_activeDisposal, tracked)) _activeDisposal = null;
+    });
+    _activeDisposal = tracked;
+    return tracked;
   }
 
   Future<void> _cleanupTempFile(String? path) async {
@@ -123,7 +150,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       _disposeCamera();
     } else if (state == AppLifecycleState.resumed) {
-      if (_cameraController == null || !_isCameraInitialized) {
+      final isCurrentRoute = mounted && (ModalRoute.of(context)?.isCurrent ?? true);
+      if (isCurrentRoute && !_isProcessing && (_cameraController == null || !_isCameraInitialized)) {
         _initCamera();
       }
     }
@@ -134,6 +162,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     _isCameraTransitioning = true;
     CameraController? pendingCtrl;
     try {
+      await _activeDisposal;
       final granted = await PermissionScreen.isCameraAccessReady(ref.read(repositoryProvider));
 
       if (!granted && mounted) {
@@ -149,10 +178,10 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
 
       if (!mounted) return;
       _aiService ??= await ref.read(aiServiceProvider.future);
-      _availableCameras = await availableCameras();
+      _availableCameras = await (widget.availableCamerasLoader ?? availableCameras)();
       if (_availableCameras.isEmpty) {
         if (mounted) {
-          _showErrorDialog(ref.tr('cameraNotFoundTitle'), ref.tr('cameraNotFoundMsg'));
+          _showErrorDialog(ref.trRead('cameraNotFoundTitle'), ref.trRead('cameraNotFoundMsg'));
         }
         return;
       }
@@ -163,12 +192,20 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       );
       _sensorOrientation = backCamera.sensorOrientation;
 
-      final ctrl = CameraController(
-        backCamera,
-        ResolutionPreset.high,
-        enableAudio: false,
-        imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
-      );
+      final formatGroup = Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888;
+      final ctrl = widget.cameraControllerBuilder != null
+          ? widget.cameraControllerBuilder!(
+              backCamera,
+              ResolutionPreset.high,
+              enableAudio: false,
+              imageFormatGroup: formatGroup,
+            )
+          : CameraController(
+              backCamera,
+              ResolutionPreset.high,
+              enableAudio: false,
+              imageFormatGroup: formatGroup,
+            );
       pendingCtrl = ctrl;
 
       await ctrl.initialize();
@@ -206,7 +243,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         } catch (_) {}
       }
       if (mounted) {
-        _showErrorDialog(ref.tr('cameraInitFailedTitle'), '$e');
+        _showErrorDialog(ref.trRead('cameraInitFailedTitle'), '$e');
       }
     } finally {
       _isCameraTransitioning = false;
@@ -219,7 +256,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     try {
       if (controller.value.isStreamingImages) return;
       controller.startImageStream((CameraImage image) {
-        if (!mounted || !_isMultiJointMode || _isProcessing) return;
+        if (!mounted || _isProcessing) return;
         final now = DateTime.now();
         if (_isProcessingLiveFrame || now.difference(_lastFrameTime).inMilliseconds < 250) {
           return;
@@ -278,14 +315,18 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
         }
 
         futureAnalysis.then((liveResult) {
-          final displayBoxes = SolderLocalizerService.rotateNormalizedBoxesForDisplay(
-            liveResult.boxes,
-            _sensorOrientation,
-          );
+          final displayBoxes = _isMultiJointMode
+              ? SolderLocalizerService.rotateNormalizedBoxesForDisplay(
+                  liveResult.boxes,
+                  _sensorOrientation,
+                )
+              : null;
           if (mounted && !_isProcessing) {
             setState(() {
-              _activeBoxes = displayBoxes;
-              _detectedJointsCount = displayBoxes.length;
+              if (displayBoxes != null) {
+                _activeBoxes = displayBoxes;
+                _detectedJointsCount = displayBoxes.length;
+              }
               _lightStatus = liveResult.lightStatus;
               _focusStatus = liveResult.focusStatus;
             });
@@ -325,11 +366,16 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
   }
 
   Future<void> _toggleFlash() async {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) return;
+    final ctrl = _cameraController;
+    if (ctrl == null || !ctrl.value.isInitialized) return;
+    final nextFlash = !_isFlashOn;
     try {
-      _isFlashOn = !_isFlashOn;
-      await _cameraController!.setFlashMode(_isFlashOn ? FlashMode.torch : FlashMode.off);
-      if (mounted) setState(() {});
+      await ctrl.setFlashMode(nextFlash ? FlashMode.torch : FlashMode.off);
+      if (mounted) {
+        setState(() {
+          _isFlashOn = nextFlash;
+        });
+      }
     } catch (e, st) {
       developer.log('Ubah mode flash gagal: $e', name: 'CameraScanScreen', stackTrace: st);
     }
@@ -418,7 +464,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
             _lightStatus = isTooDark ? 'DARK' : (isGlare ? 'GLARE' : 'OPTIMAL');
             _focusStatus = isBlurry ? 'BLUR' : 'SHARP';
           });
-          _showQualityWarningDialog(
+          await _showQualityWarningDialog(
             precheck.qualityMessage,
             isDark: isTooDark,
             isBlur: isBlurry,
@@ -440,8 +486,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
               ? (isId
                   ? 'Soldy AI menyaring ${precheck.filteredNonSolderCount} kaki komponen / objek non-solder dan tidak menemukan titik timah yang siap periksa. Arahkan kamera lebih dekat ke sambungan timah pada PCB.'
                   : 'Soldy AI filtered ${precheck.filteredNonSolderCount} non-solder / uncut component lead(s) and found no solder pads ready to inspect. Move closer to the soldered pads.')
-              : ref.tr('statusNoSolder');
-          _showQualityWarningDialog(
+              : ref.trRead('statusNoSolder');
+          await _showQualityWarningDialog(
             filteredMsg,
             isDark: false,
             isBlur: false,
@@ -483,7 +529,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
       }
     } catch (e) {
       if (mounted) {
-        _showErrorDialog(ref.tr('analysisFailedTitle'), '$e');
+        await _showErrorDialog(ref.trRead('analysisFailedTitle'), '$e');
+        if (!mounted) return;
         if (navigatedToReview && _cameraController == null) {
           setState(() => _isProcessing = false);
           await _initCamera();
@@ -516,8 +563,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     }
   }
 
-  void _showQualityWarningDialog(String message, {required bool isDark, required bool isBlur, required bool isNoSolder}) {
-    showDialog(
+  Future<void> _showQualityWarningDialog(String message, {required bool isDark, required bool isBlur, required bool isNoSolder}) {
+    return showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.darkSurface,
@@ -531,7 +578,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                ref.tr('retakeNeeded'),
+                ref.trRead('retakeNeeded'),
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
               ),
             ),
@@ -548,21 +595,21 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
             if (isDark) ...[
               const SizedBox(height: 12),
               Text(
-                ref.tr('adviceDark'),
+                ref.trRead('adviceDark'),
                 style: const TextStyle(color: AppTheme.accentBlue, fontSize: 11.5),
               ),
             ],
             if (isBlur) ...[
               const SizedBox(height: 12),
               Text(
-                ref.tr('adviceBlur'),
+                ref.trRead('adviceBlur'),
                 style: const TextStyle(color: AppTheme.accentBlue, fontSize: 11.5),
               ),
             ],
             if (isNoSolder) ...[
               const SizedBox(height: 12),
               Text(
-                ref.tr('adviceNoSolder'),
+                ref.trRead('adviceNoSolder'),
                 style: const TextStyle(color: AppTheme.accentBlue, fontSize: 11.5),
               ),
             ],
@@ -576,14 +623,14 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
                 _toggleFlash();
               },
               child: Text(
-                ref.tr('turnOnFlash'),
+                ref.trRead('turnOnFlash'),
                 style: const TextStyle(color: AppTheme.accentBlue, fontWeight: FontWeight.w700),
               ),
             ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text(
-              ref.tr('retakeButton'),
+              ref.trRead('retakeButton'),
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
             ),
           ),
@@ -592,8 +639,8 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
     );
   }
 
-  void _showErrorDialog(String title, String message) {
-    showDialog(
+  Future<void> _showErrorDialog(String title, String message) {
+    return showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.darkSurface,
@@ -603,7 +650,7 @@ class _CameraScanScreenState extends ConsumerState<CameraScanScreen> with Widget
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text(
-              ref.tr('ok'),
+              ref.trRead('ok'),
               style: const TextStyle(color: AppTheme.accentBlue, fontWeight: FontWeight.w700),
             ),
           ),

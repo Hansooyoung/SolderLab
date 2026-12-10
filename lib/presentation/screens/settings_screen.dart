@@ -46,8 +46,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         if (await subDir.exists()) {
           await for (final entity in subDir.list(recursive: true, followLinks: false)) {
             if (entity is File) {
-              count++;
-              totalBytes += await entity.length();
+              try {
+                final len = await entity.length();
+                count++;
+                totalBytes += len;
+              } catch (_) {}
             }
           }
         }
@@ -75,8 +78,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (await stagingDir.exists()) {
         await for (final entity in stagingDir.list(recursive: true, followLinks: false)) {
           if (entity is File) {
-            await entity.delete();
-            clearedCount++;
+            try {
+              await entity.delete();
+              clearedCount++;
+            } catch (e, st) {
+              developer.log('Lewati penghapusan berkas staging (${entity.path}): $e',
+                  name: 'SettingsScreen', stackTrace: st);
+            }
           }
         }
       }
@@ -126,18 +134,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       builder: (_) => _OperatorNameDialog(
         initialName: _operatorName,
-        title: ref.tr('operatorDialogTitle'),
-        hint: ref.tr('operatorDialogHint'),
-        cancelLabel: ref.tr('cancel'),
-        saveLabel: ref.tr('save'),
+        title: ref.trRead('operatorDialogTitle'),
+        hint: ref.trRead('operatorDialogHint'),
+        cancelLabel: ref.trRead('cancel'),
+        saveLabel: ref.trRead('save'),
       ),
     );
     if (saved != null && saved.isNotEmpty && mounted) {
+      final previous = _operatorName;
       setState(() => _operatorName = saved);
       try {
         await ref.read(repositoryProvider).setSetting('operator_name', saved);
       } catch (e, st) {
         developer.log('Gagal menyimpan nama operator: $e', name: 'SettingsScreen', stackTrace: st);
+        if (mounted) {
+          setState(() => _operatorName = previous);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${ref.trRead('saveFailSnack')}: $e'),
+              backgroundColor: AppTheme.failRed,
+            ),
+          );
+        }
       }
     }
   }
@@ -312,7 +330,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '${(_confidenceThreshold * 100).toInt()}%',
+                              '${(_confidenceThreshold * 100).round()}%',
                               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppTheme.slateBlue),
                             ),
                           ],
@@ -462,12 +480,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       children: [
                         InkWell(
                           onTap: () async {
-                            final ok = await Navigator.push<bool>(
+                            await Navigator.push<bool>(
                               context,
                               MaterialPageRoute(builder: (_) => const PermissionScreen(returnResultOnGrant: true)),
                             );
-                            if (ok == true && mounted) {
-                              setState(() => _cameraPermGranted = true);
+                            final ready = await PermissionScreen.isCameraAccessReady(ref.read(repositoryProvider));
+                            if (mounted) {
+                              setState(() => _cameraPermGranted = ready);
                             }
                           },
                           child: _buildPermissionItem(

@@ -29,13 +29,21 @@ class NormalizedBoundingBox {
     if (!imageSize.width.isFinite ||
         !imageSize.height.isFinite ||
         imageSize.width <= 0 ||
-        imageSize.height <= 0) {
+        imageSize.height <= 0 ||
+        !rect.left.isFinite ||
+        !rect.top.isFinite ||
+        !rect.right.isFinite ||
+        !rect.bottom.isFinite) {
       return const NormalizedBoundingBox(x: 0.0, y: 0.0, width: 0.0, height: 0.0);
     }
-    final double left = (rect.left / imageSize.width).clamp(0.0, 1.0);
-    final double top = (rect.top / imageSize.height).clamp(0.0, 1.0);
-    final double right = (rect.right / imageSize.width).clamp(left, 1.0);
-    final double bottom = (rect.bottom / imageSize.height).clamp(top, 1.0);
+    final double rawLeft = rect.left < rect.right ? rect.left : rect.right;
+    final double rawRight = rect.left < rect.right ? rect.right : rect.left;
+    final double rawTop = rect.top < rect.bottom ? rect.top : rect.bottom;
+    final double rawBottom = rect.top < rect.bottom ? rect.bottom : rect.top;
+    final double left = (rawLeft / imageSize.width).clamp(0.0, 1.0);
+    final double top = (rawTop / imageSize.height).clamp(0.0, 1.0);
+    final double right = (rawRight / imageSize.width).clamp(left, 1.0);
+    final double bottom = (rawBottom / imageSize.height).clamp(top, 1.0);
     return NormalizedBoundingBox(
       x: left,
       y: top,
@@ -55,15 +63,29 @@ class NormalizedBoundingBox {
 
   factory NormalizedBoundingBox.fromMap(Map<String, dynamic> map) {
     return NormalizedBoundingBox(
-      x: (map['bbox_x'] as num).toDouble(),
-      y: (map['bbox_y'] as num).toDouble(),
-      width: (map['bbox_w'] as num).toDouble(),
-      height: (map['bbox_h'] as num).toDouble(),
+      x: (map['bbox_x'] as num?)?.toDouble() ?? 0.0,
+      y: (map['bbox_y'] as num?)?.toDouble() ?? 0.0,
+      width: (map['bbox_w'] as num?)?.toDouble() ?? 0.0,
+      height: (map['bbox_h'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
   /// Menghitung Intersection over Union (IoU) untuk eliminasi duplikasi / NMS
   double calculateIoU(NormalizedBoundingBox other) {
+    if (!x.isFinite ||
+        !y.isFinite ||
+        !width.isFinite ||
+        !height.isFinite ||
+        !other.x.isFinite ||
+        !other.y.isFinite ||
+        !other.width.isFinite ||
+        !other.height.isFinite ||
+        width <= 0.0 ||
+        height <= 0.0 ||
+        other.width <= 0.0 ||
+        other.height <= 0.0) {
+      return 0.0;
+    }
     final double left = x > other.x ? x : other.x;
     final double top = y > other.y ? y : other.y;
     final double right = (x + width) < (other.x + other.width) ? (x + width) : (other.x + other.width);
@@ -74,7 +96,7 @@ class NormalizedBoundingBox {
     final double intersection = (right - left) * (bottom - top);
     final double unionArea = (width * height) + (other.width * other.height) - intersection;
 
-    if (unionArea <= 0.0) return 0.0;
+    if (unionArea <= 0.0 || !unionArea.isFinite) return 0.0;
     return intersection / unionArea;
   }
 

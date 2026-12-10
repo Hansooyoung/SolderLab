@@ -309,6 +309,7 @@ class IpcStandardScreen extends ConsumerWidget {
                     Expanded(
                       child: Text(
                         title,
+                        maxLines: 2,
                         style: const TextStyle(
                           fontSize: 12.5,
                           fontWeight: FontWeight.w800,

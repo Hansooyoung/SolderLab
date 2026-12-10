@@ -54,8 +54,8 @@ class InspectionModel {
   double get yieldRate => passRate;
   DateTime get createdAt => DateTime.tryParse(inspectedAt) ?? DateTime.now();
 
-  double get passRate => totalJoints > 0 ? (passCount / totalJoints) * 100.0 : 0.0;
-  double get failRate => totalJoints > 0 ? (failCount / totalJoints) * 100.0 : 0.0;
+  double get passRate => totalJoints > 0 ? ((passCount / totalJoints) * 100.0).clamp(0.0, 100.0) : 0.0;
+  double get failRate => totalJoints > 0 ? ((failCount / totalJoints) * 100.0).clamp(0.0, 100.0) : 0.0;
 
   factory InspectionModel.fromMap(
     Map<String, dynamic> map, {
@@ -76,7 +76,7 @@ class InspectionModel {
       totalInferenceTimeMs: map['total_inference_time_ms'] as int,
       imageQualityStatus: (map['image_quality_status'] as String?) ?? 'OPTIMAL',
       notes: map['notes'] as String?,
-      manualReviewStatus: (map['manual_review_status'] as int) == 1,
+      manualReviewStatus: (map['manual_review_status'] as int?) == 1,
       isRework: (map['is_rework'] as int?) == 1,
       parentInspectionId: map['parent_inspection_id'] as int?,
       joints: joints,

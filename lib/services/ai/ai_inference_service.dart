@@ -107,6 +107,7 @@ class SoldyBackgroundWorker {
     if (_readyCompleter != null) return _readyCompleter!.future;
 
     final ready = Completer<void>();
+    ready.future.ignore();
     _readyCompleter = ready;
     final hostPort = ReceivePort();
     final errorPort = ReceivePort();
@@ -162,7 +163,8 @@ class SoldyBackgroundWorker {
         onExit: exitPort.sendPort,
       );
       if (_disposed) {
-        await dispose();
+        _isolate?.kill(priority: Isolate.immediate);
+        _isolate = null;
         throw StateError('SoldyBackgroundWorker disposed during startup');
       }
       await ready.future;
@@ -287,7 +289,11 @@ class SoldyBackgroundWorker {
 
   Future<void> dispose() async {
     _disposed = true;
+    final pendingReady = _readyCompleter;
     _readyCompleter = null;
+    if (pendingReady != null && !pendingReady.isCompleted) {
+      pendingReady.completeError(StateError('SoldyBackgroundWorker disposed'));
+    }
     _failAllPending(StateError('SoldyBackgroundWorker disposed'));
     _cleanupPortsAndIsolate();
   }
@@ -407,6 +413,15 @@ class AIInferenceService {
     });
   }
 
+  static img.Image? _safeDecodeImage(Uint8List rawBytes) {
+    if (rawBytes.isEmpty) return null;
+    try {
+      return img.decodeImage(rawBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static img.Image _orientIfNeeded(img.Image decoded) {
     if (decoded.exif.imageIfd.hasOrientation && decoded.exif.imageIfd.orientation != 1) {
       return img.bakeOrientation(decoded);
@@ -423,7 +438,7 @@ class AIInferenceService {
     String locale = 'en',
   }) {
     final sw = Stopwatch()..start();
-    final decoded = img.decodeImage(rawBytes);
+    final decoded = _safeDecodeImage(rawBytes);
     if (decoded == null) {
       return CapturePrecheckResult(
         isQualityPass: false,
@@ -586,6 +601,8 @@ class AIInferenceService {
 
     // One-shot Isolate.spawn dengan ReceivePort untuk streaming progres nyata pada instance standalone
     final rxPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final exitPort = ReceivePort();
     final completer = Completer<MultiSolderInferenceResult>();
     Isolate? tempIsolate;
 
@@ -606,28 +623,47 @@ class AIInferenceService {
       }
     });
 
+    errorPort.listen((dynamic err) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('One-shot inspection isolate error: $err'));
+      }
+    });
+
+    exitPort.listen((dynamic _) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('One-shot inspection isolate exited without result'));
+      }
+    });
+
     try {
-      tempIsolate = await Isolate.spawn(_oneShotInspectEntry, (
-        rxPort.sendPort,
-        TransferableTypedData.fromList([rawImageBytes]),
-        jointBoxes,
-        boardType,
-        confidenceThreshold,
-        isRework,
-        parentInspectionId,
-        blurThreshold,
-        stagingDir,
-        metadata,
-        defectList,
-        uuid,
-        nowIso,
-        dateTag,
-        manualBoxFlags,
-        locale,
-      ));
+      tempIsolate = await Isolate.spawn(
+        _oneShotInspectEntry,
+        (
+          rxPort.sendPort,
+          TransferableTypedData.fromList([rawImageBytes]),
+          jointBoxes,
+          boardType,
+          confidenceThreshold,
+          isRework,
+          parentInspectionId,
+          blurThreshold,
+          stagingDir,
+          metadata,
+          defectList,
+          uuid,
+          nowIso,
+          dateTag,
+          manualBoxFlags,
+          locale,
+        ),
+        onError: errorPort.sendPort,
+        onExit: exitPort.sendPort,
+      );
       return await completer.future;
     } finally {
       rxPort.close();
+      errorPort.close();
+      exitPort.close();
       tempIsolate?.kill(priority: Isolate.immediate);
     }
   }
@@ -702,7 +738,7 @@ class AIInferenceService {
   }) {
     final stopwatch = Stopwatch()..start();
 
-    final decoded = img.decodeImage(rawImageBytes);
+    final decoded = _safeDecodeImage(rawImageBytes);
     if (decoded == null) {
       return MultiSolderInferenceResult(
         isQualityPass: false,
@@ -733,7 +769,8 @@ class AIInferenceService {
     final stagingDir = Directory(stagingDirPath);
     if (!stagingDir.existsSync()) stagingDir.createSync(recursive: true);
 
-    final sessionPrefix = '${DateTime.now().millisecondsSinceEpoch}_${uuid.substring(0, 6)}';
+    final uuidTag = (uuid.length >= 6 ? uuid.substring(0, 6) : uuid.padRight(6, '0')).toUpperCase();
+    final sessionPrefix = '${DateTime.now().millisecondsSinceEpoch}_${uuidTag.toLowerCase()}';
     final longSide = math.max(originalImage.width, originalImage.height);
     final img.Image annotatedImage = longSide > 1600
         ? img.copyResize(
@@ -832,7 +869,7 @@ class AIInferenceService {
         : null;
 
     stopwatch.stop();
-    final inspectionCode = 'SL-$dateTag-${uuid.substring(0, 6).toUpperCase()}';
+    final inspectionCode = 'SL-$dateTag-$uuidTag';
 
     final inspection = InspectionModel(
       inspectionCode: inspectionCode,
@@ -866,9 +903,20 @@ class AIInferenceService {
   }
 
   static img.Image _cropWithContext(img.Image src, NormalizedBoundingBox box, {double padRatio = 1.25}) {
-    final rect = box.toPixelRect(Size(src.width.toDouble(), src.height.toDouble()));
-    final int pw = (rect.width * padRatio).round().clamp(16, src.width);
-    final int ph = (rect.height * padRatio).round().clamp(16, src.height);
+    if (src.width <= 0 || src.height <= 0) {
+      return img.Image(width: 1, height: 1);
+    }
+    final safeBox = NormalizedBoundingBox(
+      x: box.x.isFinite ? box.x.clamp(0.0, 1.0) : 0.0,
+      y: box.y.isFinite ? box.y.clamp(0.0, 1.0) : 0.0,
+      width: box.width.isFinite ? box.width.clamp(0.0, 1.0) : 0.0,
+      height: box.height.isFinite ? box.height.clamp(0.0, 1.0) : 0.0,
+    );
+    final rect = safeBox.toPixelRect(Size(src.width.toDouble(), src.height.toDouble()));
+    final int minPw = math.min(16, src.width);
+    final int minPh = math.min(16, src.height);
+    final int pw = (rect.width * padRatio).round().clamp(minPw, src.width);
+    final int ph = (rect.height * padRatio).round().clamp(minPh, src.height);
     final int x = (rect.left + rect.width * 0.5 - pw * 0.5).round().clamp(0, math.max(0, src.width - pw));
     final int y = (rect.top + rect.height * 0.5 - ph * 0.5).round().clamp(0, math.max(0, src.height - ph));
     return img.copyCrop(src, x: x, y: y, width: pw, height: ph);
@@ -880,6 +928,7 @@ class AIInferenceService {
     int index,
     String status,
   ) {
+    if (image.width <= 0 || image.height <= 0) return;
     final rect = box.toPixelRect(Size(image.width.toDouble(), image.height.toDouble()));
     final int x = rect.left.round();
     final int y = rect.top.round();

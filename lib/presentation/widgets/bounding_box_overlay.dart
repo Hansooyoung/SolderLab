@@ -22,7 +22,9 @@ class BoundingBoxOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final canvasSize = Size(constraints.maxWidth, constraints.maxHeight);
+        final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 0.0;
+        final h = constraints.maxHeight.isFinite ? constraints.maxHeight : 0.0;
+        final canvasSize = Size(w, h);
         final paint = CustomPaint(
           size: canvasSize,
           painter: _BoundingBoxPainter(
@@ -132,7 +134,7 @@ class _BoundingBoxPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BoundingBoxPainter oldDelegate) {
     return !listEquals(oldDelegate.boxes, boxes) ||
-        oldDelegate.inspectedJoints != inspectedJoints ||
+        !listEquals(oldDelegate.inspectedJoints, inspectedJoints) ||
         oldDelegate.canvasSize != canvasSize;
   }
 }

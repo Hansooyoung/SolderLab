@@ -52,4 +52,10 @@ extension LocalizationHelper on WidgetRef {
     final locale = watch(localeProvider);
     return AppStrings.tr(key, locale);
   }
+
+  /// Non-reactive lookup for event callbacks, async handlers, and dialog builders.
+  String trRead(String key) {
+    final locale = read(localeProvider);
+    return AppStrings.tr(key, locale);
+  }
 }

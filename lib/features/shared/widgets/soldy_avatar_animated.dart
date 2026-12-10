@@ -47,6 +47,7 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
   late final Animation<double> _blinkCurve;
   Timer? _blinkTimer;
   bool _isTapped = false;
+  bool _reduceMotionActive = false;
 
   bool get _isAutomatedTest =>
       !widget.forceAmbientAnimationInTest &&
@@ -80,12 +81,18 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
       vsync: this,
       duration: const Duration(milliseconds: 420),
     );
+  }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextReduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    _reduceMotionActive = nextReduce;
     _syncAmbientLoops();
   }
 
   void _syncAmbientLoops() {
-    final allowLoop = !_isAutomatedTest;
+    final allowLoop = !_isAutomatedTest && !_reduceMotionActive;
     if (widget.enableBreathing && allowLoop) {
       if (!_breatheController.isAnimating) {
         _breatheController.repeat(reverse: true);
@@ -96,6 +103,7 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
     }
 
     _blinkTimer?.cancel();
+    _blinkTimer = null;
     if (widget.enableBlinking && allowLoop) {
       _blinkTimer = Timer.periodic(const Duration(milliseconds: 3600), (_) {
         _triggerSingleBlink();
@@ -111,13 +119,13 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
         oldWidget.forceAmbientAnimationInTest != widget.forceAmbientAnimationInTest) {
       _syncAmbientLoops();
     }
-    if (oldWidget.mood != widget.mood && mounted) {
+    if (oldWidget.mood != widget.mood && mounted && !_reduceMotionActive) {
       _triggerSingleBlink();
     }
   }
 
   Future<void> _triggerSingleBlink() async {
-    if (!mounted) return;
+    if (!mounted || _reduceMotionActive) return;
     try {
       await _blinkController.forward();
       if (!mounted) return;
@@ -128,9 +136,11 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
   }
 
   void _handleTap() {
-    HapticFeedback.selectionClick();
-    _tapReactController.forward(from: 0.0);
-    _triggerSingleBlink();
+    if (!_reduceMotionActive) {
+      HapticFeedback.selectionClick();
+      _tapReactController.forward(from: 0.0);
+      _triggerSingleBlink();
+    }
     widget.onTap?.call();
   }
 
@@ -189,9 +199,8 @@ class _SoldyAvatarAnimatedState extends State<SoldyAvatarAnimated>
             final scaleVal = (!reduceMotion && widget.enableBreathing)
                 ? _breatheScale.value
                 : 1.0;
-            final hop = math.sin(_tapReactController.value * math.pi) * -6.0;
-            final tilt =
-                math.sin(_tapReactController.value * math.pi * 2) * 0.05;
+            final hop = _reduceMotionActive ? 0.0 : math.sin(_tapReactController.value * math.pi) * -6.0;
+            final tilt = _reduceMotionActive ? 0.0 : math.sin(_tapReactController.value * math.pi * 2) * 0.05;
 
             return Transform.translate(
               offset: Offset(0, yOffset + hop),

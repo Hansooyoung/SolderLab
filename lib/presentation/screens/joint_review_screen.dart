@@ -58,13 +58,21 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
   @override
   void didUpdateWidget(covariant JointReviewScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final boxesChanged = !listEquals(oldWidget.initialBoxes, widget.initialBoxes);
     if (oldWidget.imagePath != widget.imagePath) {
       _disposeImageStream();
       setState(() {
         _imageSize = null;
         _imageLoadError = false;
+        _boxes = List.from(widget.initialBoxes);
+        _manualFlags = List<bool>.filled(widget.initialBoxes.length, false, growable: true);
       });
       _resolveImageDimensions();
+    } else if (boxesChanged) {
+      setState(() {
+        _boxes = List.from(widget.initialBoxes);
+        _manualFlags = List<bool>.filled(widget.initialBoxes.length, false, growable: true);
+      });
     }
   }
 
@@ -220,7 +228,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                ref.tr('retakeNeeded'),
+                ref.trRead('retakeNeeded'),
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.slateBlueDark),
               ),
             ),
@@ -234,7 +242,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx),
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.slateBlue, foregroundColor: Colors.white),
-            child: Text(ref.tr('ok')),
+            child: Text(ref.trRead('ok')),
           ),
         ],
       ),
@@ -249,7 +257,7 @@ class _JointReviewScreenState extends ConsumerState<JointReviewScreen> {
     if (_boxes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(ref.tr('addMinOneJoint')),
+          content: Text(ref.trRead('addMinOneJoint')),
           backgroundColor: AppTheme.failRed,
         ),
       );

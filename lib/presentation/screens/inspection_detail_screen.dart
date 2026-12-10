@@ -30,6 +30,7 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
   InspectionModel? _item;
   bool _loading = true;
   bool _isExportingPdf = false;
+  bool _isOverriding = false;
 
   @override
   void initState() {
@@ -58,85 +59,90 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
 
   Future<void> _overrideSavedJoint(int jointIdx) async {
     final insp = _item;
-    if (insp == null) return;
-    final locale = ref.read(localeProvider);
-    final isId = locale == 'id';
-    final joint = insp.joints[jointIdx];
-    final defectTypes = ref.read(defectTypesProvider).value ?? defaultFallbackDefectTypes;
-
-    final selected = await showJointOverrideSheet(
-      context: context,
-      joint: joint,
-      defectTypes: defectTypes,
-      locale: locale,
-      useCurrentStatusPrefix: true,
-    );
-
-    if (selected == null || !mounted) return;
-
-    final updatedJoints = List<InspectionJointModel>.from(insp.joints);
-    updatedJoints[jointIdx] = joint.copyWith(
-      result: selected.isPass ? AppConstants.statusPass : AppConstants.statusFail,
-      defectTypeId: selected.id,
-      defectType: selected,
-      confidence: 1.0,
-    );
-
-    int passC = 0, failC = 0, uncC = 0;
-    for (final j in updatedJoints) {
-      if (j.isPass) {
-        passC++;
-      } else if (j.isFail) {
-        failC++;
-      } else {
-        uncC++;
-      }
-    }
-
-    String overall = AppConstants.statusPass;
-    if (failC > 0) {
-      overall = AppConstants.statusFail;
-    } else if (uncC > 0 || updatedJoints.isEmpty) {
-      overall = AppConstants.statusUncertain;
-    }
-
-    final updated = insp.copyWith(
-      passCount: passC,
-      failCount: failC,
-      uncertainCount: uncC,
-      overallResult: overall,
-      manualReviewStatus: true,
-      joints: updatedJoints,
-    );
-
+    if (insp == null || _isOverriding) return;
+    _isOverriding = true;
     try {
-      await ref.read(repositoryProvider).updateInspectionReview(updated);
-      if (!mounted) return;
-      ref.invalidate(statisticsProvider);
-      ref.invalidate(recentInspectionsProvider);
-      ref.invalidate(inspectionsListProvider);
-      ref.invalidate(yieldTrendProvider);
+      final locale = ref.read(localeProvider);
+      final isId = locale == 'id';
+      final joint = insp.joints[jointIdx];
+      final defectTypes = ref.read(defectTypesProvider).value ?? defaultFallbackDefectTypes;
 
-      setState(() => _item = updated);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isId
-                ? 'Titik #${joint.jointIndex} diperbarui ke ${selected.defectCode}.'
-                : 'Joint #${joint.jointIndex} updated to ${selected.defectCode}.',
-          ),
-          backgroundColor: AppTheme.slateBlue,
-        ),
+      final selected = await showJointOverrideSheet(
+        context: context,
+        joint: joint,
+        defectTypes: defectTypes,
+        locale: locale,
+        useCurrentStatusPrefix: true,
       );
-    } catch (e) {
-      if (mounted) {
+
+      if (selected == null || !mounted) return;
+
+      final updatedJoints = List<InspectionJointModel>.from(insp.joints);
+      updatedJoints[jointIdx] = joint.copyWith(
+        result: selected.isPass ? AppConstants.statusPass : AppConstants.statusFail,
+        defectTypeId: selected.id,
+        defectType: selected,
+        confidence: 1.0,
+      );
+
+      int passC = 0, failC = 0, uncC = 0;
+      for (final j in updatedJoints) {
+        if (j.isPass) {
+          passC++;
+        } else if (j.isFail) {
+          failC++;
+        } else {
+          uncC++;
+        }
+      }
+
+      String overall = AppConstants.statusPass;
+      if (failC > 0) {
+        overall = AppConstants.statusFail;
+      } else if (uncC > 0 || updatedJoints.isEmpty) {
+        overall = AppConstants.statusUncertain;
+      }
+
+      final updated = insp.copyWith(
+        passCount: passC,
+        failCount: failC,
+        uncertainCount: uncC,
+        overallResult: overall,
+        manualReviewStatus: true,
+        joints: updatedJoints,
+      );
+
+      try {
+        await ref.read(repositoryProvider).updateInspectionReview(updated);
+        if (!mounted) return;
+        ref.invalidate(statisticsProvider);
+        ref.invalidate(recentInspectionsProvider);
+        ref.invalidate(inspectionsListProvider);
+        ref.invalidate(yieldTrendProvider);
+
+        setState(() => _item = updated);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${ref.tr('saveFailSnack')}: $e'),
-            backgroundColor: AppTheme.failRed,
+            content: Text(
+              isId
+                  ? 'Titik #${joint.jointIndex} diperbarui ke ${selected.defectCode}.'
+                  : 'Joint #${joint.jointIndex} updated to ${selected.defectCode}.',
+            ),
+            backgroundColor: AppTheme.slateBlue,
           ),
         );
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${ref.trRead('saveFailSnack')}: $e'),
+              backgroundColor: AppTheme.failRed,
+            ),
+          );
+        }
       }
+    } finally {
+      _isOverriding = false;
     }
   }
 
@@ -148,12 +154,12 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
       final shared = await ExportService.shareExportFile(
         path,
         mimeType: 'application/pdf',
-        title: ref.tr('sharePdfTitle'),
+        title: ref.trRead('sharePdfTitle'),
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(shared ? ref.tr('openingPdfShare') : '${ref.tr('pdfCreated')}: $path'),
+            content: Text(shared ? ref.trRead('openingPdfShare') : '${ref.trRead('pdfCreated')}: $path'),
             backgroundColor: AppTheme.slateBlue,
           ),
         );
@@ -162,7 +168,7 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${ref.tr('exportFailed')}: $e'),
+            content: Text('${ref.trRead('exportFailed')}: $e'),
             backgroundColor: AppTheme.failRed,
           ),
         );
@@ -539,7 +545,7 @@ class _InspectionDetailScreenState extends ConsumerState<InspectionDetailScreen>
     showInspectionImageDialog(
       context: context,
       imagePath: imagePath,
-      errorText: ref.tr('imageLoadFailed'),
+      errorText: ref.trRead('imageLoadFailed'),
     );
   }
 

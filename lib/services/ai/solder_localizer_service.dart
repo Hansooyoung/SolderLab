@@ -37,25 +37,31 @@ class SolderLocalizerService {
     return boxes.map((b) {
       switch (rot) {
         case 90:
+          final nx = (1.0 - (b.y + b.height)).clamp(0.0, 1.0);
+          final ny = b.x.clamp(0.0, 1.0);
           return NormalizedBoundingBox(
-            x: (1.0 - (b.y + b.height)).clamp(0.0, 1.0),
-            y: b.x.clamp(0.0, 1.0),
-            width: b.height.clamp(0.0, 1.0),
-            height: b.width.clamp(0.0, 1.0),
+            x: nx,
+            y: ny,
+            width: b.height.clamp(0.0, 1.0 - nx),
+            height: b.width.clamp(0.0, 1.0 - ny),
           );
         case 180:
+          final nx = (1.0 - (b.x + b.width)).clamp(0.0, 1.0);
+          final ny = (1.0 - (b.y + b.height)).clamp(0.0, 1.0);
           return NormalizedBoundingBox(
-            x: (1.0 - (b.x + b.width)).clamp(0.0, 1.0),
-            y: (1.0 - (b.y + b.height)).clamp(0.0, 1.0),
-            width: b.width.clamp(0.0, 1.0),
-            height: b.height.clamp(0.0, 1.0),
+            x: nx,
+            y: ny,
+            width: b.width.clamp(0.0, 1.0 - nx),
+            height: b.height.clamp(0.0, 1.0 - ny),
           );
         case 270:
+          final nx = b.y.clamp(0.0, 1.0);
+          final ny = (1.0 - (b.x + b.width)).clamp(0.0, 1.0);
           return NormalizedBoundingBox(
-            x: b.y.clamp(0.0, 1.0),
-            y: (1.0 - (b.x + b.width)).clamp(0.0, 1.0),
-            width: b.height.clamp(0.0, 1.0),
-            height: b.width.clamp(0.0, 1.0),
+            x: nx,
+            y: ny,
+            width: b.height.clamp(0.0, 1.0 - nx),
+            height: b.width.clamp(0.0, 1.0 - ny),
           );
         default:
           return b;
@@ -104,7 +110,6 @@ class SolderLocalizerService {
       nw: nw,
       nh: nh,
       maxCands: maxJoints,
-      requirePcbPlausibility: false,
       rejectPaperScenes: true,
     );
   }
@@ -146,6 +151,7 @@ class SolderLocalizerService {
     final bool hasChroma = isBgra || (uPlaneBytes != null && vPlaneBytes != null);
 
     double lumaSum = 0.0;
+    int lumaSamples = 0;
     int brightCount = 0;
 
     for (int dy = 0; dy < th; dy++) {
@@ -169,6 +175,7 @@ class SolderLocalizerService {
             gGrid[outIdx] = g;
             bGrid[outIdx] = b;
             lumaSum += yVal;
+            lumaSamples++;
             if (yVal > 238) brightCount++;
           }
         } else {
@@ -176,12 +183,15 @@ class SolderLocalizerService {
           final int yVal = (yOff >= 0 && yOff < yPlaneBytes.length) ? (yPlaneBytes[yOff] & 0xFF) : 0;
           yGrid[outIdx] = yVal;
           lumaSum += yVal;
+          lumaSamples++;
           if (yVal > 238) brightCount++;
 
           if (hasChroma) {
             final int uvx = sx >> 1;
-            final int stride = (uvBytesPerRow != null && uvBytesPerRow > 0) ? uvBytesPerRow : (width >> 1);
             final int pStride = (uvPixelStride != null && uvPixelStride > 0) ? uvPixelStride : 1;
+            final int stride = (uvBytesPerRow != null && uvBytesPerRow > 0)
+                ? uvBytesPerRow
+                : (((width + 1) >> 1) * pStride);
             final int uvIdx = uvy * stride + uvx * pStride;
             final int uVal = (uvIdx >= 0 && uvIdx < uPlaneBytes!.length ? (uPlaneBytes[uvIdx] & 0xFF) : 128) - 128;
             final int vVal = (uvIdx >= 0 && uvIdx < vPlaneBytes!.length ? (vPlaneBytes[uvIdx] & 0xFF) : 128) - 128;
@@ -197,10 +207,11 @@ class SolderLocalizerService {
       }
     }
 
-    final double avgLuma = lumaSum / n;
+    final int denomSamples = math.max(1, lumaSamples);
+    final double avgLuma = lumaSum / denomSamples;
     final String lightStatus = avgLuma < 45
         ? 'DARK'
-        : ((avgLuma > 220 || (brightCount / n) > 0.42) ? 'GLARE' : 'OPTIMAL');
+        : ((avgLuma > 220 || (brightCount / denomSamples) > 0.42) ? 'GLARE' : 'OPTIMAL');
 
     // Hitung ketajaman Laplacian variance ROI tengah (mengikuti resolusi downsampled)
     double lapSum = 0.0, lapSqSum = 0.0;
@@ -255,7 +266,6 @@ class SolderLocalizerService {
       nw: tw,
       nh: th,
       maxCands: math.min(maxJoints, 36),
-      requirePcbPlausibility: hasChroma,
       rejectPaperScenes: true,
     );
 
@@ -388,7 +398,6 @@ class SolderLocalizerService {
     required int nw,
     required int nh,
     required int maxCands,
-    required bool requirePcbPlausibility,
     required bool rejectPaperScenes,
   }) {
     final int total = nw * nh;

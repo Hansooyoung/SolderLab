@@ -48,13 +48,13 @@ class InspectionJointModel {
     final map = <String, dynamic>{
       'joint_index': jointIndex,
       'result': result,
+      'defect_type_id': defectTypeId,
       'confidence': confidence,
       'crop_image_path': cropImagePath,
       ...bbox.toMap(),
     };
     if (id != null) map['id'] = id;
     if (inspectionId != null) map['inspection_id'] = inspectionId;
-    if (defectTypeId != null) map['defect_type_id'] = defectTypeId;
     return map;
   }
 
@@ -68,6 +68,7 @@ class InspectionJointModel {
     double? confidence,
     String? cropImagePath,
     DefectTypeModel? defectType,
+    bool clearDefectType = false,
   }) {
     return InspectionJointModel(
       id: id ?? this.id,
@@ -75,10 +76,10 @@ class InspectionJointModel {
       jointIndex: jointIndex ?? this.jointIndex,
       bbox: bbox ?? this.bbox,
       result: result ?? this.result,
-      defectTypeId: defectTypeId ?? this.defectTypeId,
+      defectTypeId: clearDefectType ? null : (defectTypeId ?? this.defectTypeId),
       confidence: confidence ?? this.confidence,
       cropImagePath: cropImagePath ?? this.cropImagePath,
-      defectType: defectType ?? this.defectType,
+      defectType: clearDefectType ? null : (defectType ?? this.defectType),
     );
   }
 }

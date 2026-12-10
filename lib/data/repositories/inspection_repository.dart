@@ -277,7 +277,7 @@ class InspectionRepository {
       'inspections',
       where: whereClause.isNotEmpty ? whereClause : null,
       whereArgs: whereArgs.isNotEmpty ? whereArgs : null,
-      orderBy: 'inspected_at DESC',
+      orderBy: 'inspected_at DESC, id DESC',
       limit: limit,
     );
 

@@ -282,7 +282,7 @@ class AppStrings {
     // CAMERA SCAN & PRE-CAPTURE
     'multiJointMode': {
       'en': 'Scan Multi-Solder PCB',
-      'id': 'Scan Multi-Solder PCB',
+      'id': 'Pindai Multi-Solder PCB',
     },
     'singleMacroMode': {
       'en': 'Macro Joint Inspection',
@@ -757,6 +757,8 @@ class AppStrings {
         return isId ? 'Kelebihan Timah (Excess)' : 'Excess Solder';
       case 'D5_PINHOLE':
         return isId ? 'Rongga Udara / Pinhole' : 'Pin Holes / Blow Holes';
+      case 'NON_SOLDER':
+        return isId ? 'Objek Non-Solder' : 'Non-Solder Object';
       default:
         return fallback ?? code;
     }
@@ -773,7 +775,7 @@ class AppStrings {
     switch (defectCode) {
       case 'D1_BRIDGE':
         return isId
-            ? 'Tindakan: Gunakan desoldering wick / atraktor untuk memisahkan timah yang menyatu.'
+            ? 'Tindakan: Gunakan desoldering wick / penyedot timah untuk memisahkan timah yang menyatu.'
             : 'Action: Use fluxed desoldering wick or a solder sucker to clear the bridge.';
       case 'D2_COLD':
         return isId
